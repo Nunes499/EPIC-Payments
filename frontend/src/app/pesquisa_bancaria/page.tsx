@@ -17,9 +17,70 @@ type BankCandidate = {
   last_movement_date: string | null;
 };
 
+type BankSearchFields = {
+  name: string;
+  holder_number: string;
+  send_code: string;
+  iban: string;
+};
+
+const EMPTY_SEARCH_FIELDS: BankSearchFields = {
+  name: "",
+  holder_number: "",
+  send_code: "",
+  iban: "",
+};
+
+const SEARCH_FIELDS: {
+  key: keyof BankSearchFields;
+  label: string;
+  placeholder: string;
+  hint: string;
+  maxLength: number;
+}[] = [
+  {
+    key: "name",
+    label: "Nome do titular",
+    placeholder: "Nome completo ou parcial",
+    hint: "Inclui nomes semelhantes",
+    maxLength: 150,
+  },
+  {
+    key: "holder_number",
+    label: "N.º do titular",
+    placeholder: "Ex.: 214741",
+    hint: "Número original e variantes",
+    maxLength: 64,
+  },
+  {
+    key: "send_code",
+    label: "Código de envio",
+    placeholder: "Ex.: C214741",
+    hint: "Correspondência exata e variantes",
+    maxLength: 64,
+  },
+  {
+    key: "iban",
+    label: "IBAN",
+    placeholder: "IBAN completo ou parcial",
+    hint: "Mínimo de 6 algarismos",
+    maxLength: 80,
+  },
+];
+
 type BankSearchResponse = {
-  query: string;
   candidates: BankCandidate[];
+  total_candidates: number;
+  has_more: boolean;
+  next_offset: number | null;
+};
+
+type BankAssociatedCandidate = {
+  candidate_id: string;
+  bank_reference_code: string;
+  holder_name: string;
+  iban: string | null;
+  association_reason: string;
 };
 
 type BankDocument = {
@@ -33,6 +94,7 @@ type BankDocument = {
 type BankHistoryEvent = {
   event_id: string;
   event_date: string;
+  movement_date: string | null;
   event_type: string;
   bank_reference_code: string;
   holder_name: string;
@@ -56,8 +118,220 @@ type BankHistoryResponse = {
   months: number;
   start_date: string;
   end_date: string;
+  associated_candidates: BankAssociatedCandidate[];
+  pending_candidates: BankAssociatedCandidate[];
+  associated_codes: string[];
+  associated_ibans: string[];
   events: BankHistoryEvent[];
 };
+
+const IBAN_GROUP_COLORS = [
+  "#e9e0f8",
+  "#d7f4ed",
+  "#dcecfb",
+  "#f9f2cf",
+  "#f9f2cf",
+  "#f9f2cf",
+  "#fbe1ce",
+];
+
+function compactIban(value: string | null | undefined) {
+  return (value || "").replace(/\s+/g, "");
+}
+
+function ibanGroups(value: string | null | undefined) {
+  return compactIban(value).match(/.{1,4}/g) || [];
+}
+
+function ibanGroupColor(index: number, total: number) {
+  if (index === total - 1) {
+    return IBAN_GROUP_COLORS[6];
+  }
+
+  return IBAN_GROUP_COLORS[
+    Math.min(index, 5)
+  ];
+}
+
+function IbanDisplay({
+  value,
+  compact = false,
+}: {
+  value: string | null;
+  compact?: boolean;
+}) {
+  const groups = ibanGroups(value);
+
+  if (groups.length === 0) {
+    return <span>&mdash;</span>;
+  }
+
+  return (
+    <span
+      role="group"
+      aria-label={`IBAN ${groups.join(" ")}`}
+      title={groups.join(" ")}
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: compact ? "2px" : "5px",
+        width: "100%",
+        containerType: "inline-size",
+        marginTop: "5px",
+        maxWidth: "100%",
+      }}
+    >
+      {groups.map((group, index) => (
+        <span
+          key={index}
+          style={{
+            display: "inline-block",
+            padding: compact
+              ? "4px 3px"
+              : "5px 7px",
+            borderRadius: "5px",
+            background: ibanGroupColor(
+              index,
+              groups.length,
+            ),
+            color: "#163449",
+            fontFamily:
+              'Consolas, "Courier New", monospace',
+            fontSize: compact
+              ? "clamp(10px, 5cqi, 14px)"
+              : "17px",
+            fontWeight: 800,
+            fontVariantNumeric: "tabular-nums",
+            whiteSpace: "nowrap",
+            wordBreak: "normal",
+            lineHeight: 1.25,
+          }}
+        >
+          {group}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function CopyIbanButton({
+  value,
+  disabled = false,
+}: {
+  value: string | null;
+  disabled?: boolean;
+}) {
+  const normalized = compactIban(value);
+
+  const [feedback, setFeedback] = useState<{
+    value: string;
+    success: boolean;
+  } | null>(null);
+
+  if (!normalized) return null;
+
+  const currentFeedback =
+    feedback?.value === normalized
+      ? feedback
+      : null;
+
+  async function copyIban() {
+    try {
+      await navigator.clipboard.writeText(normalized);
+
+      setFeedback({
+        value: normalized,
+        success: true,
+      });
+    } catch {
+      setFeedback({
+        value: normalized,
+        success: false,
+      });
+    }
+  }
+
+  return (
+    <span style={{
+      display: "flex",
+      alignItems: "center",
+      flexWrap: "wrap",
+      gap: "7px",
+      marginTop: "9px",
+    }}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={copyIban}
+        title="Copiar IBAN sem espa\u00e7os"
+        style={{
+          padding: "7px 12px",
+          background: "#ffffff",
+          border: "1px solid #cbdde9",
+          borderRadius: "8px",
+          color: "#087fca",
+          fontSize: "11px",
+          fontWeight: 800,
+          cursor: disabled
+            ? "not-allowed"
+            : "pointer",
+        }}
+      >
+        Copiar IBAN
+      </button>
+
+      <span
+        aria-live="polite"
+        style={{
+          fontSize: "11px",
+          fontWeight: 750,
+          color: currentFeedback?.success
+            ? "#217a3d"
+            : "#c90d18",
+          background: currentFeedback
+            ? "#ffffff"
+            : "transparent",
+          borderRadius: "5px",
+          padding: currentFeedback
+            ? "3px 5px"
+            : 0,
+        }}
+      >
+        {currentFeedback
+          ? currentFeedback.success
+            ? "Copiado!"
+            : "N\u00e3o foi poss\u00edvel copiar."
+          : ""}
+      </span>
+    </span>
+  );
+}
+
+const MOVEMENT_FILTERS = [
+  { value: "", label: "Todos os movimentos" },
+  { value: "normal", label: "Cobran\u00e7as" },
+  { value: "returned", label: "Devolu\u00e7\u00f5es" },
+  { value: "recovery", label: "Recupera\u00e7\u00f5es" },
+];
+
+function associationReasonLabel(reason: string) {
+  const labels: Record<string, string> = {
+    ambiguous_numeric_chain:
+      "Variantes num\u00e9ricas amb\u00edguas.",
+    possible_variant_different_iban:
+      "Poss\u00edvel variante com IBAN diferente ou em falta.",
+    uncertain_numeric_variant:
+      "Variante num\u00e9rica ainda n\u00e3o confirmada.",
+    same_name_iban_unrelated_reference:
+      "Mesmo nome e IBAN, mas refer\u00eancia diferente.",
+    manual_confirmation:
+      "Associa\u00e7\u00e3o confirmada nesta consulta.",
+  };
+
+  return labels[reason] ||
+    "Associa\u00e7\u00e3o a verificar.";
+}
 
 function formatDate(value: string | null) {
   if (!value) return "—";
@@ -151,8 +425,7 @@ function uniqueDocumentsByType(documents: BankDocument[]) {
   const unique = new Map<string, BankDocument>();
 
   documents.forEach((document) => {
-    const type = document.file_type.trim().toLowerCase();
-    const key = type || `file-${document.file_id}`;
+    const key = `file-${document.file_id}`;
 
     if (!unique.has(key)) {
       unique.set(key, document);
@@ -209,8 +482,19 @@ function getInitialHistoryMonths(candidate: BankCandidate) {
 }
 
 export default function PesquisaBancariaPage() {
-  const [query, setQuery] = useState("");
-  const [lastSearchQuery, setLastSearchQuery] = useState("");
+  const [fields, setFields] =
+    useState<BankSearchFields>({ ...EMPTY_SEARCH_FIELDS });
+
+  const [lastSearchFields, setLastSearchFields] =
+    useState<BankSearchFields | null>(null);
+
+  const [totalCandidates, setTotalCandidates] = useState(0);
+
+  const [nextOffset, setNextOffset] =
+    useState<number | null>(null);
+
+  const [confirmedCandidateIds, setConfirmedCandidateIds] =
+    useState<string[]>([]);
   const [candidates, setCandidates] = useState<BankCandidate[]>([]);
   const [selectedCandidate, setSelectedCandidate] =
     useState<BankCandidate | null>(null);
@@ -220,6 +504,58 @@ export default function PesquisaBancariaPage() {
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [error, setError] = useState("");
 
+  const busy = isSearching || isLoadingHistory;
+
+  const [codeFilter, setCodeFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [reasonFilter, setReasonFilter] = useState("");
+
+  const reasonOptions = useMemo(() => {
+    const reasons = new Map<string, string>();
+
+    for (const event of history?.events || []) {
+      if (!event.reason_code) continue;
+
+      if (
+        !reasons.has(event.reason_code) ||
+        !reasons.get(event.reason_code)
+      ) {
+        reasons.set(
+          event.reason_code,
+          event.reason_description || ""
+        );
+      }
+    }
+
+    return Array.from(reasons.entries())
+      .sort(([first], [second]) =>
+        first.localeCompare(second)
+      );
+  }, [history]);
+
+  const visibleEvents = useMemo(() => {
+    return (history?.events || []).filter((event) => {
+      return (
+        (!codeFilter ||
+          event.bank_reference_code === codeFilter) &&
+        (!typeFilter ||
+          event.event_type === typeFilter) &&
+        (!reasonFilter ||
+          event.reason_code === reasonFilter)
+      );
+    });
+  }, [history, codeFilter, typeFilter, reasonFilter]);
+
+  const hasActiveFilters = Boolean(
+    codeFilter || typeFilter || reasonFilter
+  );
+
+  function resetHistoryFilters() {
+    setCodeFilter("");
+    setTypeFilter("");
+    setReasonFilter("");
+  }
+
   const groupedEvents = useMemo(() => {
     if (!history) return [];
 
@@ -228,7 +564,7 @@ export default function PesquisaBancariaPage() {
       BankHistoryEvent[]
     >();
 
-    history.events.forEach((event) => {
+    visibleEvents.forEach((event) => {
       const key = event.event_date.slice(0, 7);
 
       const current = grouped.get(key) || [];
@@ -237,45 +573,88 @@ export default function PesquisaBancariaPage() {
     });
 
     return Array.from(grouped.entries());
-  }, [history]);
+  }, [history, visibleEvents]);
+
+  async function postBankRequest<T>(
+    endpoint: string,
+    payload: object,
+    fallback: string,
+  ): Promise<T> {
+    const response = await fetch(
+      `/api/backend/files/${endpoint}`,
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+
+      const detail =
+        typeof body?.detail === "string"
+          ? body.detail
+          : fallback;
+
+      throw new Error(detail);
+    }
+
+    return await response.json() as T;
+  }
 
   async function loadHistory(
     candidate: BankCandidate,
     selectedMonths: number,
-    searchQuery: string,
+    confirmedIds: string[] = [],
   ) {
     setIsLoadingHistory(true);
     setError("");
 
-    try {
-      const params = new URLSearchParams({
-        q: searchQuery,
-        candidate_id: candidate.candidate_id,
-        months: String(selectedMonths),
-      });
+    if (
+      selectedCandidate?.candidate_id !==
+      candidate.candidate_id
+    ) {
+      setHistory(null);
+    }
 
-      const response = await fetch(
-        `/api/backend/files/bank-history?${params.toString()}`,
+    setSelectedCandidate(candidate);
+
+    try {
+      const data = await postBankRequest<BankHistoryResponse>(
+        "bank-history-v2",
         {
-          cache: "no-store",
+          candidate_id: candidate.candidate_id,
+          holder_name: candidate.holder_name,
+          months: selectedMonths,
+          confirmed_candidate_ids: confirmedIds,
         },
+        "Não foi possível carregar o histórico bancário.",
       );
 
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-
-        throw new Error(
-          body?.detail ||
-            "Não foi possível carregar o histórico bancário.",
-        );
-      }
-
-      const data: BankHistoryResponse = await response.json();
-
       setHistory(data);
-      setSelectedCandidate(candidate);
+      setMonths(selectedMonths);
+      setConfirmedCandidateIds(confirmedIds);
+
+      setCodeFilter((previous) =>
+        previous &&
+        !data.associated_codes.includes(previous)
+          ? ""
+          : previous
+      );
+
+      setReasonFilter((previous) =>
+        previous &&
+        !data.events.some(
+          (event) => event.reason_code === previous
+        )
+          ? ""
+          : previous
+      );
     } catch (err) {
-      setHistory(null);
       setError(
         err instanceof Error
           ? err.message
@@ -286,16 +665,71 @@ export default function PesquisaBancariaPage() {
     }
   }
 
+  function clearSearch() {
+    if (busy) return;
+
+    resetHistoryFilters();
+
+    setFields({ ...EMPTY_SEARCH_FIELDS });
+    setLastSearchFields(null);
+    setCandidates([]);
+    setTotalCandidates(0);
+    setNextOffset(null);
+    setSelectedCandidate(null);
+    setConfirmedCandidateIds([]);
+    setHistory(null);
+    setMonths(3);
+    setError("");
+  }
+
   async function handleSearch(event?: FormEvent) {
     event?.preventDefault();
 
-    const cleanedQuery = query.trim();
+    if (busy) return;
 
-    if (cleanedQuery.length < 2) {
-      setError(
-        "Introduza pelo menos 2 caracteres para efetuar a pesquisa.",
-      );
+    const cleaned: BankSearchFields = {
+      name: fields.name.trim(),
+      holder_number: fields.holder_number.trim(),
+      send_code: fields.send_code.trim(),
+      iban: fields.iban.trim(),
+    };
+
+    if (!Object.values(cleaned).some(Boolean)) {
+      setError("Preencha pelo menos um campo de pesquisa.");
       return;
+    }
+
+    if (cleaned.name && cleaned.name.length < 2) {
+      setError("Introduza pelo menos 2 caracteres no nome.");
+      return;
+    }
+
+    if (
+      cleaned.holder_number &&
+      !/^\d+$/.test(cleaned.holder_number.replace(/\s/g, ""))
+    ) {
+      setError("O número do titular deve conter algarismos.");
+      return;
+    }
+
+    if (
+      cleaned.send_code &&
+      !/^[A-Z]*\d+$/i.test(cleaned.send_code.replace(/\s/g, ""))
+    ) {
+      setError("Introduza um código de envio válido.");
+      return;
+    }
+
+    if (cleaned.iban) {
+      const normalized = cleaned.iban.replace(/\s/g, "");
+
+      if (
+        !/^[A-Z0-9]+$/i.test(normalized) ||
+        normalized.replace(/\D/g, "").length < 6
+      ) {
+        setError("Introduza pelo menos 6 algarismos do IBAN.");
+        return;
+      }
     }
 
     setIsSearching(true);
@@ -304,53 +738,31 @@ export default function PesquisaBancariaPage() {
     setSelectedCandidate(null);
     setHistory(null);
     setMonths(3);
+    setTotalCandidates(0);
+    setNextOffset(null);
+    setLastSearchFields(null);
+    setConfirmedCandidateIds([]);
+    resetHistoryFilters();
 
     try {
-      const params = new URLSearchParams({
-        q: cleanedQuery,
-      });
-
-      const response = await fetch(
-        `/api/backend/files/bank-search?${params.toString()}`,
-        {
-          cache: "no-store",
-        },
+      const data = await postBankRequest<BankSearchResponse>(
+        "bank-search-v2",
+        { ...cleaned, offset: 0 },
+        "Não foi possível efetuar a pesquisa bancária.",
       );
 
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-
-        throw new Error(
-          body?.detail ||
-            "Não foi possível efetuar a pesquisa bancária.",
-        );
-      }
-
-      const data: BankSearchResponse = await response.json();
-
-      setLastSearchQuery(cleanedQuery);
+      setLastSearchFields(cleaned);
       setCandidates(data.candidates);
+      setTotalCandidates(data.total_candidates);
+      setNextOffset(data.has_more ? data.next_offset : null);
 
       if (data.candidates.length === 0) {
         setError(
           "Não foram encontrados resultados para a pesquisa efetuada.",
         );
-        return;
       }
 
-      if (data.candidates.length === 1) {
-        const initialMonths = getInitialHistoryMonths(
-          data.candidates[0],
-        );
-
-        setMonths(initialMonths);
-
-        await loadHistory(
-          data.candidates[0],
-          initialMonths,
-          cleanedQuery,
-        );
-      }
+      // Never open history automatically.
     } catch (err) {
       setError(
         err instanceof Error
@@ -362,31 +774,131 @@ export default function PesquisaBancariaPage() {
     }
   }
 
+  async function handleLoadMore() {
+    if (busy || !lastSearchFields || nextOffset === null) {
+      return;
+    }
+
+    setIsSearching(true);
+    setError("");
+
+    try {
+      const data = await postBankRequest<BankSearchResponse>(
+        "bank-search-v2",
+        { ...lastSearchFields, offset: nextOffset },
+        "Não foi possível carregar mais resultados.",
+      );
+
+      setCandidates((previous) => {
+        const unique = new Map(
+          previous.map((item) => [item.candidate_id, item]),
+        );
+
+        data.candidates.forEach((item) => {
+          unique.set(item.candidate_id, item);
+        });
+
+        return Array.from(unique.values());
+      });
+
+      setTotalCandidates(data.total_candidates);
+      setNextOffset(data.has_more ? data.next_offset : null);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível carregar mais resultados.",
+      );
+    } finally {
+      setIsSearching(false);
+    }
+  }
+
   async function handleCandidateSelection(
     candidate: BankCandidate,
   ) {
+    if (busy) return;
+
     const initialMonths = getInitialHistoryMonths(candidate);
 
     setMonths(initialMonths);
+    setConfirmedCandidateIds([]);
+    resetHistoryFilters();
 
-    await loadHistory(
-      candidate,
-      initialMonths,
-      lastSearchQuery,
-    );
+    await loadHistory(candidate, initialMonths, []);
   }
 
   async function handlePeriodChange(
     selectedMonths: number,
   ) {
-    setMonths(selectedMonths);
-
-    if (!selectedCandidate) return;
+    if (!selectedCandidate || busy) return;
 
     await loadHistory(
       selectedCandidate,
       selectedMonths,
-      lastSearchQuery,
+      confirmedCandidateIds,
+    );
+  }
+
+  async function confirmAssociation(
+    candidate: BankAssociatedCandidate,
+  ) {
+    if (!selectedCandidate || !history || busy) {
+      return;
+    }
+
+    if (!history.pending_candidates.some(
+      (item) => item.candidate_id ===
+        candidate.candidate_id
+    )) {
+      return;
+    }
+
+    if (confirmedCandidateIds.length >= 100) {
+      setError(
+        "Limite de associa\u00e7\u00f5es manuais atingido."
+      );
+      return;
+    }
+
+    const accepted = window.confirm(
+      "Confirma que o c\u00f3digo " +
+      candidate.bank_reference_code +
+      " pertence ao mesmo titular?\n\n" +
+      "Verifique o nome, o c\u00f3digo de envio e o IBAN. " +
+      "Esta inclus\u00e3o aplica-se apenas " +
+      "\u00e0 consulta atual."
+    );
+
+    if (!accepted) return;
+
+    const confirmed = Array.from(new Set([
+      ...confirmedCandidateIds,
+      candidate.candidate_id,
+    ]));
+
+    await loadHistory(
+      selectedCandidate,
+      months,
+      confirmed,
+    );
+  }
+
+  async function removeAssociation(candidateId: string) {
+    if (!selectedCandidate || busy) return;
+
+    if (!confirmedCandidateIds.includes(candidateId)) {
+      return;
+    }
+
+    const confirmed = confirmedCandidateIds.filter(
+      (item) => item !== candidateId
+    );
+
+    await loadHistory(
+      selectedCandidate,
+      months,
+      confirmed,
     );
   }
 
@@ -486,8 +998,14 @@ export default function PesquisaBancariaPage() {
   }
 
 
-  function printHistory() {
-    if (!history || !selectedCandidate) return;
+  function printHistory(filtered = false) {
+    if (!history || !selectedCandidate || busy) return;
+
+    const printEvents = filtered
+      ? visibleEvents
+      : history.events;
+
+    if (printEvents.length === 0) return;
 
     const printWindow = window.open(
       "",
@@ -514,7 +1032,7 @@ export default function PesquisaBancariaPage() {
 
     const grouped = new Map<string, BankHistoryEvent[]>();
 
-    history.events.forEach((event) => {
+    printEvents.forEach((event) => {
       const key = event.event_date.slice(0, 7);
       const current = grouped.get(key) || [];
       current.push(event);
@@ -528,6 +1046,30 @@ export default function PesquisaBancariaPage() {
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;")
         .replaceAll("'", "&#039;");
+
+    const printIban = (
+      value: string | null,
+    ) => {
+      const groups = ibanGroups(value);
+
+      if (groups.length === 0) {
+        return "&mdash;";
+      }
+
+      return `
+        <span class="iban-print">
+          ${groups.map((group, index) => `
+            <span
+              class="iban-print-group"
+              style="background:${ibanGroupColor(
+                index,
+                groups.length,
+              )}"
+            >${escapeHtml(group)}</span>
+          `).join("")}
+        </span>
+      `;
+    };
 
     const eventsHtml = Array.from(grouped.entries())
       .map(([monthKey, events]) => {
@@ -584,7 +1126,7 @@ export default function PesquisaBancariaPage() {
                   </div>
                   <div>
                     <span class="label">IBAN enviado</span>
-                    <strong>${escapeHtml(event.iban || "—")}</strong>
+                    ${printIban(event.iban)}
                   </div>
                 </div>
 
@@ -742,6 +1284,26 @@ export default function PesquisaBancariaPage() {
               font-weight: 700;
               letter-spacing: 0.25px;
               text-transform: uppercase;
+            }
+
+            .iban-print {
+              display: flex;
+              flex-wrap: wrap;
+              gap: 3px;
+              margin-top: 4px;
+            }
+
+            .iban-print-group {
+              display: inline-block;
+              padding: 3px 4px;
+              border-radius: 3px;
+              color: #163449;
+              font-family: Consolas, monospace;
+              font-size: 10pt;
+              font-weight: 800;
+              white-space: nowrap;
+              print-color-adjust: exact;
+              -webkit-print-color-adjust: exact;
             }
 
             .period-line {
@@ -917,9 +1479,7 @@ export default function PesquisaBancariaPage() {
 
                 <div>
                   <span class="label">IBAN enviado</span>
-                  <strong>${escapeHtml(
-                    selectedCandidate.iban || "—",
-                  )}</strong>
+                  ${printIban(selectedCandidate.iban)}
                 </div>
               </div>
             </section>
@@ -933,9 +1493,68 @@ export default function PesquisaBancariaPage() {
               </span>
 
               <span>
-                <strong>${history.events.length}</strong>
-                movimento${history.events.length === 1 ? "" : "s"}
+                <strong>${printEvents.length}</strong>
+                movimento${printEvents.length === 1 ? "" : "s"}
               </span>
+            </div>
+
+            <div class="holder">
+              <span class="label">
+                C&oacute;digos de envio associados
+              </span>
+
+              <strong>${escapeHtml(
+                history.associated_codes.join(", ")
+              )}</strong>
+
+              <p>
+                ${filtered
+                  ? "Hist&oacute;rico filtrado"
+                  : "Hist&oacute;rico completo"}
+              </p>
+
+              ${filtered ? `
+                <div>
+                  C&oacute;digo:
+                  ${escapeHtml(
+                    codeFilter || "Todos os c\u00f3digos"
+                  )}
+                </div>
+
+                <div>
+                  Tipo:
+                  ${escapeHtml(
+                    MOVEMENT_FILTERS.find(
+                      (item) => item.value === typeFilter
+                    )?.label || "Todos"
+                  )}
+                </div>
+
+                <div>
+                  Motivo banc&aacute;rio:
+                  ${escapeHtml(
+                    reasonFilter
+                      ? [
+                          reasonFilter,
+                          reasonOptions.find(
+                            ([code]) => code === reasonFilter
+                          )?.[1]
+                        ].filter(Boolean).join(" - ")
+                      : "Todos os motivos"
+                  )}
+                </div>
+              ` : ""}
+
+              ${history.associated_candidates.some(
+                (item) =>
+                  item.association_reason ===
+                    "manual_confirmation"
+              ) ? `
+                <p>
+                  Inclui associa&ccedil;&otilde;es
+                  confirmadas manualmente nesta consulta.
+                </p>
+              ` : ""}
             </div>
 
             ${eventsHtml}
@@ -1069,8 +1688,8 @@ export default function PesquisaBancariaPage() {
                   lineHeight: 1.6,
                 }}
               >
-                Consulte o histórico de movimentos através do número de
-                referência ou nome do titular.
+                Consulte o histórico bancário através do nome, número do
+                titular, código de envio ou IBAN.
               </p>
             </div>
 
@@ -1107,32 +1726,106 @@ export default function PesquisaBancariaPage() {
                   gap: "12px",
                 }}
               >
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(event) =>
-                    setQuery(event.target.value)
-                  }
-                  placeholder="Número de referência ou nome do titular..."
-                  aria-label="Número de referência ou nome do titular"
+                <div
                   style={{
                     flex: 1,
                     minWidth: 0,
+                    display: "grid",
+                    gridTemplateColumns:
+                      "repeat(auto-fit, minmax(min(100%, 360px), 1fr))",
+                    gap: "18px",
+                  }}
+                >
+                  {SEARCH_FIELDS.map((field) => (
+                    <label
+                      key={field.key}
+                      style={{
+                        display: "grid",
+                        gap: "7px",
+                        minWidth: 0,
+                      }}
+                    >
+                      <span style={{
+                        color: "#10233d",
+                        fontSize: "13px",
+                        fontWeight: 800,
+                      }}>
+                        {field.label}
+                      </span>
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={busy}
+                        inputMode={
+                          field.key === "holder_number"
+                            ? "numeric"
+                            : "text"
+                        }
+                        value={fields[field.key]}
+                        maxLength={field.maxLength}
+                        placeholder={field.placeholder}
+                        onChange={(event) => {
+                          const value = event.target.value;
+
+                          setFields((previous) => ({
+                            ...previous,
+                            [field.key]: value,
+                          }));
+                        }}
+                        style={{
+                          width: "100%",
+                          minWidth: 0,
+                          height: "49px",
+                          padding: "0 15px",
+                          background: "#ffffff",
+                          border: "1px solid #cbdde9",
+                          borderRadius: "12px",
+                          color: "#10233d",
+                          fontSize: "14px",
+                          boxSizing: "border-box",
+                        }}
+                      />
+                      <span style={{
+                        color: "#637b8e",
+                        fontSize: "11px",
+                      }}>
+                        {field.hint}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+
+              </div>
+
+              <div style={{
+                display: "flex",
+                gap: "12px",
+                justifyContent: "flex-end",
+                marginTop: "20px",
+                flexWrap: "wrap",
+              }}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={clearSearch}
+                  style={{
                     height: "54px",
                     padding: "0 22px",
-                    background: "#ffffff",
                     border: "1px solid #cbdde9",
                     borderRadius: "15px",
-                    outline: "none",
-                    color: "#10233d",
-                    fontSize: "15px",
-                    boxSizing: "border-box",
+                    background: "#ffffff",
+                    color: "#496276",
+                    fontWeight: 750,
+                    cursor: busy ? "wait" : "pointer",
                   }}
-                />
+                >
+                  Limpar
+                </button>
 
                 <button
                   type="submit"
-                  disabled={isSearching}
+                  disabled={busy}
                   style={{
                     position: "relative",
                     zIndex: 2,
@@ -1208,8 +1901,8 @@ export default function PesquisaBancariaPage() {
                 </span>
 
                 <span>
-                  A pesquisa utiliza exclusivamente os dados existentes nos
-                  ficheiros bancários processados no EPIC Payments.
+                  Preencha um ou mais campos. A pesquisa utiliza os dados
+                  dos ficheiros bancários processados no EPIC Payments.
                 </span>
               </div>
             </form>
@@ -1232,7 +1925,7 @@ export default function PesquisaBancariaPage() {
               </div>
             )}
 
-            {candidates.length > 1 && !selectedCandidate && (
+            {candidates.length > 0 && !selectedCandidate && (
               <div
                 style={{
                   marginTop: "30px",
@@ -1262,8 +1955,8 @@ export default function PesquisaBancariaPage() {
                       fontSize: "13px",
                     }}
                   >
-                    Encontrámos mais do que um resultado compatível com a
-                    pesquisa.
+                    A apresentar {candidates.length} de {totalCandidates} resultados.
+                    Selecione um cartão para consultar o histórico.
                   </p>
                 </div>
 
@@ -1271,26 +1964,42 @@ export default function PesquisaBancariaPage() {
                   style={{
                     display: "grid",
                     gridTemplateColumns:
-                      "repeat(auto-fit, minmax(260px, 1fr))",
+                      "repeat(auto-fill, minmax(min(100%, 270px), 1fr))",
                     gap: "14px",
                   }}
                 >
                   {candidates.map((candidate) => (
-                    <button
+                    <div
                       key={candidate.candidate_id}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        minWidth: 0,
+                        background: "#ffffff",
+                        border: "1px solid #dce5eb",
+                        borderRadius: "16px",
+                        boxShadow:
+                          "0 8px 22px rgba(0,0,0,.045)",
+                      }}
+                    >
+                    <button
                       type="button"
+                      disabled={busy}
                       onClick={() =>
                         handleCandidateSelection(candidate)
                       }
                       style={{
+                        flex: 1,
+                        width: "100%",
+                        minWidth: 0,
                         textAlign: "left",
-                        padding: "19px",
-                        background: "#ffffff",
-                        border: "1px solid #e2e4e8",
+                        padding: "17px",
+                        background: "transparent",
+                        border: "none",
                         borderRadius: "16px",
-                        cursor: "pointer",
-                        boxShadow:
-                          "0 8px 22px rgba(0, 0, 0, 0.045)",
+                        cursor: busy
+                          ? "wait"
+                          : "pointer",
                       }}
                     >
                       <div
@@ -1346,7 +2055,10 @@ export default function PesquisaBancariaPage() {
                             whiteSpace: "nowrap",
                           }}
                         >
-                          {candidate.movement_count} movimentos
+                          {candidate.movement_count}{" "}
+                          {candidate.movement_count === 1
+                            ? "movimento"
+                            : "movimentos"}
                         </span>
                       </div>
 
@@ -1359,26 +2071,22 @@ export default function PesquisaBancariaPage() {
                           gap: "8px",
                         }}
                       >
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            gap: "10px",
-                            color: "#637b8e",
-                            fontSize: "12px",
-                          }}
-                        >
-                          <span>IBAN enviado</span>
-                          <span
-                            style={{
-                              color: "#333333",
-                              fontWeight: 700,
-                              textAlign: "right",
-                              wordBreak: "break-all",
-                            }}
-                          >
-                            {candidate.iban || "—"}
+                        <div style={{
+                          color: "#637b8e",
+                          fontSize: "11px",
+                        }}>
+                          <span style={{
+                            fontWeight: 800,
+                            letterSpacing: ".4px",
+                            textTransform: "uppercase",
+                          }}>
+                            IBAN enviado
                           </span>
+
+                          <IbanDisplay
+                            value={candidate.iban}
+                            compact
+                          />
                         </div>
 
                         <div
@@ -1404,8 +2112,48 @@ export default function PesquisaBancariaPage() {
                         </div>
                       </div>
                     </button>
+
+                      {candidate.iban && (
+                        <div style={{
+                          padding: "0 17px 14px",
+                          borderTop: "1px solid #edf1f4",
+                        }}>
+                          <CopyIbanButton
+                            value={candidate.iban}
+                            disabled={busy}
+                          />
+                        </div>
+                      )}
+                    </div>
                   ))}
                 </div>
+
+                {nextOffset !== null && (
+                  <div style={{
+                    display: "flex",
+                    justifyContent: "center",
+                    marginTop: "20px",
+                  }}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleLoadMore}
+                      style={{
+                        padding: "12px 24px",
+                        border: "1px solid #cbdde9",
+                        borderRadius: "12px",
+                        background: "#ffffff",
+                        color: "#087fca",
+                        fontWeight: 800,
+                        cursor: busy ? "wait" : "pointer",
+                      }}
+                    >
+                      {isSearching
+                        ? "A carregar..."
+                        : "Mostrar mais resultados"}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1471,8 +2219,8 @@ export default function PesquisaBancariaPage() {
       >
         <button
           type="button"
-          onClick={printHistory}
-          disabled={!history || history.events.length === 0}
+          onClick={() => printHistory(false)}
+          disabled={busy || !history || history.events.length === 0}
           style={{
             height: "38px",
             padding: "0 15px",
@@ -1481,25 +2229,29 @@ export default function PesquisaBancariaPage() {
             border: "1px solid #ffffff",
             borderRadius: "10px",
             cursor:
-              !history || history.events.length === 0
+              busy || !history || history.events.length === 0
                 ? "not-allowed"
                 : "pointer",
             opacity:
-              !history || history.events.length === 0
+              busy || !history || history.events.length === 0
                 ? 0.55
                 : 1,
             fontWeight: 750,
             fontSize: "12px",
           }}
         >
-          Imprimir histórico
+          Imprimir histórico completo
         </button>
 
         <button
           type="button"
+          disabled={busy}
           onClick={() => {
             setSelectedCandidate(null);
+            setConfirmedCandidateIds([]);
+            resetHistoryFilters();
             setHistory(null);
+            setError("");
           }}
           style={{
             height: "38px",
@@ -1582,7 +2334,13 @@ export default function PesquisaBancariaPage() {
             wordBreak: "break-all",
           }}
         >
-          {selectedCandidate.iban || "—"}
+          <IbanDisplay
+            value={selectedCandidate.iban}
+          />
+          <CopyIbanButton
+            value={selectedCandidate.iban}
+            disabled={busy}
+          />
         </div>
       </div>
     </div>
@@ -1678,6 +2436,455 @@ export default function PesquisaBancariaPage() {
                   </div>
                 </div>
 
+                {history && !isLoadingHistory && (
+                  <div style={{
+                    marginTop: "18px",
+                    padding: "18px",
+                    background: "#ffffff",
+                    border: "1px solid #cbdde9",
+                    borderRadius: "14px",
+                  }}>
+                    <div style={{
+                      fontWeight: 800,
+                      color: "#10233d",
+                      marginBottom: "10px",
+                    }}>
+                      Códigos de envio associados
+                    </div>
+
+                    <div style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "8px",
+                    }}>
+                      {history.associated_codes.map((code) => (
+                        <span
+                          key={code}
+                          style={{
+                            padding: "7px 12px",
+                            background: "#edf8fe",
+                            border: "1px solid #c9e5f5",
+                            borderRadius: "8px",
+                            color: "#147db9",
+                            fontSize: "13px",
+                            fontWeight: 800,
+                          }}
+                        >
+                          {code}
+                        </span>
+                      ))}
+                    </div>
+
+                    {history.associated_ibans.length > 1 && (
+                      <p style={{
+                        color: "#637b8e",
+                        fontSize: "12px",
+                        marginBottom: 0,
+                      }}>
+                        Este histórico contém movimentos de{" "}
+                        {history.associated_ibans.length} IBAN distintos.
+                      </p>
+                    )}
+
+                    {history.pending_candidates.length > 0 && (
+                      <p style={{
+                        color: "#8b6500",
+                        background: "#fff8df",
+                        padding: "10px",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        marginBottom: 0,
+                      }}>
+                        Existem {history.pending_candidates.length}{" "}
+                        possíveis associações por confirmar,
+                        ainda não incluídas neste histórico.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {history && !isLoadingHistory && (
+                  <div style={{
+                    marginTop: "18px",
+                    padding: "18px",
+                    background: "#ffffff",
+                    border: "1px solid #cbdde9",
+                    borderRadius: "14px",
+                  }}>
+                    <div style={{
+                      fontWeight: 800,
+                      color: "#10233d",
+                      marginBottom: "14px",
+                    }}>
+                      Filtrar movimentos
+                    </div>
+
+                    <div style={{
+                      display: "grid",
+                      gridTemplateColumns:
+                        "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
+                      gap: "14px",
+                    }}>
+                      <label style={{
+                        display: "grid",
+                        gap: "6px",
+                        fontSize: "12px",
+                        color: "#496276",
+                        fontWeight: 750,
+                      }}>
+                        C&oacute;digo de envio
+
+                        <select
+                          value={codeFilter}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setCodeFilter(event.target.value)
+                          }
+                          style={{
+                            width: "100%",
+                            height: "43px",
+                            padding: "0 12px",
+                            background: "#ffffff",
+                            border: "1px solid #cbdde9",
+                            borderRadius: "9px",
+                            color: "#10233d",
+                            fontSize: "13px",
+                          }}
+                        >
+                          <option value="">
+                            Todos os c&oacute;digos
+                          </option>
+
+                          {history.associated_codes.map(
+                            (code) => (
+                              <option
+                                key={code}
+                                value={code}
+                              >
+                                {code}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </label>
+
+                      <label style={{
+                        display: "grid",
+                        gap: "6px",
+                        fontSize: "12px",
+                        color: "#496276",
+                        fontWeight: 750,
+                      }}>
+                        Tipo de movimento
+
+                        <select
+                          value={typeFilter}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setTypeFilter(event.target.value)
+                          }
+                          style={{
+                            width: "100%",
+                            height: "43px",
+                            padding: "0 12px",
+                            background: "#ffffff",
+                            border: "1px solid #cbdde9",
+                            borderRadius: "9px",
+                            color: "#10233d",
+                            fontSize: "13px",
+                          }}
+                        >
+                          {MOVEMENT_FILTERS.map((item) => (
+                            <option
+                              key={item.value}
+                              value={item.value}
+                            >
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label style={{
+                        display: "grid",
+                        gap: "6px",
+                        fontSize: "12px",
+                        color: "#496276",
+                        fontWeight: 750,
+                        minWidth: 0,
+                      }}>
+                        Motivo banc&aacute;rio
+
+                        <select
+                          value={reasonFilter}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setReasonFilter(event.target.value)
+                          }
+                          style={{
+                            width: "100%",
+                            minWidth: 0,
+                            height: "43px",
+                            padding: "0 12px",
+                            background: "#ffffff",
+                            border: "1px solid #cbdde9",
+                            borderRadius: "9px",
+                            color: "#10233d",
+                            fontSize: "13px",
+                          }}
+                        >
+                          <option value="">
+                            Todos os motivos
+                          </option>
+
+                          {reasonOptions.map(
+                            ([code, description]) => (
+                              <option
+                                key={code}
+                                value={code}
+                                title={description}
+                              >
+                                {description
+                                  ? `${code} \u2014 ${description}`
+                                  : code}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </label>
+                    </div>
+
+                    <div style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                      marginTop: "15px",
+                    }}>
+                      <span style={{
+                        color: "#637b8e",
+                        fontSize: "13px",
+                      }}>
+                        <strong>{visibleEvents.length}</strong>
+                        {" de "}
+                        {history.events.length} movimentos
+                      </span>
+
+                      <div style={{
+                        display: "flex",
+                        gap: "8px",
+                        flexWrap: "wrap",
+                      }}>
+                        <button
+                          type="button"
+                          disabled={busy || !hasActiveFilters}
+                          onClick={resetHistoryFilters}
+                          style={{
+                            padding: "9px 13px",
+                            border: "1px solid #cbdde9",
+                            borderRadius: "8px",
+                            background: "#ffffff",
+                            color: "#496276",
+                            fontWeight: 750,
+                            fontSize: "12px",
+                          }}
+                        >
+                          Limpar filtros
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={
+                            busy ||
+                            !hasActiveFilters ||
+                            visibleEvents.length === 0
+                          }
+                          onClick={() => printHistory(true)}
+                          style={{
+                            padding: "9px 13px",
+                            border: "1px solid #cbdde9",
+                            borderRadius: "8px",
+                            background: "#edf8fe",
+                            color: "#087fca",
+                            fontWeight: 750,
+                            fontSize: "12px",
+                          }}
+                        >
+                          Imprimir resultados filtrados
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {history && !isLoadingHistory && (
+                  history.pending_candidates.length > 0 ||
+                  confirmedCandidateIds.length > 0
+                ) && (
+                  <div style={{
+                    marginTop: "18px",
+                    padding: "18px",
+                    background: "#ffffff",
+                    border: "1px solid #ead798",
+                    borderRadius: "14px",
+                  }}>
+                    <div style={{
+                      fontWeight: 800,
+                      color: "#10233d",
+                      marginBottom: "8px",
+                    }}>
+                      Associa&ccedil;&otilde;es manuais
+                    </div>
+
+                    <p style={{
+                      fontSize: "12px",
+                      color: "#637b8e",
+                      lineHeight: 1.6,
+                    }}>
+                      Confirme a identidade do titular antes de
+                      incluir qualquer c&oacute;digo adicional.
+                      Estas altera&ccedil;&otilde;es s&atilde;o
+                      tempor&aacute;rias e aplicam-se apenas
+                      &agrave; consulta atual.
+                    </p>
+
+                    <div style={{
+                      display: "grid",
+                      gap: "10px",
+                    }}>
+                      {history.pending_candidates.map(
+                        (candidate) => (
+                          <div
+                            key={candidate.candidate_id}
+                            style={{
+                              padding: "14px",
+                              border: "1px solid #ead798",
+                              background: "#fffdf4",
+                              borderRadius: "10px",
+                              minWidth: 0,
+                            }}
+                          >
+                            <strong style={{
+                              color: "#10233d",
+                            }}>
+                              {candidate.bank_reference_code}
+                            </strong>
+
+                            <div style={{
+                              marginTop: "4px",
+                              fontSize: "13px",
+                              color: "#333333",
+                            }}>
+                              {candidate.holder_name}
+                            </div>
+
+                            <IbanDisplay
+                              value={candidate.iban}
+                              compact
+                            />
+
+                            <div style={{
+                              marginTop: "8px",
+                              color: "#8b6500",
+                              fontSize: "12px",
+                            }}>
+                              {associationReasonLabel(
+                                candidate.association_reason
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                confirmAssociation(candidate)
+                              }
+                              style={{
+                                marginTop: "10px",
+                                padding: "9px 13px",
+                                border: "1px solid #ead798",
+                                borderRadius: "8px",
+                                background: "#fff8df",
+                                color: "#8b6500",
+                                fontSize: "12px",
+                                fontWeight: 800,
+                                cursor: "pointer",
+                              }}
+                            >
+                              Confirmar e incluir
+                            </button>
+                          </div>
+                        )
+                      )}
+
+                      {history.associated_candidates
+                        .filter(
+                          (candidate) =>
+                            candidate.association_reason ===
+                              "manual_confirmation"
+                        )
+                        .map((candidate) => (
+                          <div
+                            key={candidate.candidate_id}
+                            style={{
+                              padding: "14px",
+                              border: "1px solid #c7e7d0",
+                              background: "#f4fbf6",
+                              borderRadius: "10px",
+                            }}
+                          >
+                            <strong>
+                              {candidate.bank_reference_code}
+                            </strong>
+
+                            <div style={{
+                              marginTop: "4px",
+                              fontSize: "13px",
+                            }}>
+                              {candidate.holder_name}
+                            </div>
+
+                            <IbanDisplay
+                              value={candidate.iban}
+                              compact
+                            />
+
+                            <div style={{
+                              marginTop: "8px",
+                              color: "#217a3d",
+                              fontSize: "12px",
+                            }}>
+                              Inclu&iacute;do manualmente
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                removeAssociation(
+                                  candidate.candidate_id
+                                )
+                              }
+                              style={{
+                                marginTop: "10px",
+                                padding: "9px 13px",
+                                background: "#ffffff",
+                                border: "1px solid #cbdde9",
+                                borderRadius: "8px",
+                                color: "#496276",
+                                fontSize: "12px",
+                                fontWeight: 800,
+                              }}
+                            >
+                              Remover associa&ccedil;&atilde;o
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
                 {isLoadingHistory && (
                   <div
                     style={{
@@ -1698,7 +2905,7 @@ export default function PesquisaBancariaPage() {
 
                 {!isLoadingHistory &&
                   history &&
-                  history.events.length === 0 && (
+                  visibleEvents.length === 0 && (
                     <div
                       style={{
                         marginTop: "18px",
@@ -1711,8 +2918,9 @@ export default function PesquisaBancariaPage() {
                         fontSize: "13px",
                       }}
                     >
-                      Não existem movimentos bancários para este
-                      titular no período selecionado.
+                      {hasActiveFilters
+                        ? "Nenhum movimento corresponde aos filtros selecionados."
+                        : "N\u00e3o existem movimentos banc\u00e1rios neste per\u00edodo."}
                     </div>
                   )}
 
@@ -2070,8 +3278,13 @@ export default function PesquisaBancariaPage() {
                                           "break-all",
                                       }}
                                     >
-                                      {event.iban ||
-                                        "—"}
+                                      <IbanDisplay
+                                        value={event.iban}
+                                      />
+                                      <CopyIbanButton
+                                        value={event.iban}
+                                        disabled={busy}
+                                      />
                                     </div>
                                   </div>
                                 </div>

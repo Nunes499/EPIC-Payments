@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CalendarFileRead(BaseModel):
@@ -178,3 +178,79 @@ class BankHistoryResponse(BaseModel):
     end_date: date
 
     events: list[BankHistoryEventRead]
+
+
+class BankSearchV2Request(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(
+        default="", max_length=150
+    )
+
+    holder_number: str = Field(
+        default="", max_length=64
+    )
+
+    send_code: str = Field(
+        default="", max_length=64
+    )
+
+    iban: str = Field(
+        default="", max_length=80
+    )
+
+    offset: int = Field(default=0, ge=0)
+
+
+class BankSearchV2Response(BaseModel):
+    candidates: list[BankSearchCandidateRead]
+    total_candidates: int
+    has_more: bool
+    next_offset: int | None = None
+
+
+class BankHistoryV2Request(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    candidate_id: str = Field(
+        pattern=r"^[0-9a-f]{32}$"
+    )
+
+    months: int = 3
+
+    holder_name: str | None = Field(
+        default=None,
+        max_length=512,
+    )
+
+    confirmed_candidate_ids: list[str] = Field(
+        default_factory=list,
+        max_length=100,
+    )
+
+
+class BankAssociatedCandidateRead(BaseModel):
+    candidate_id: str
+    bank_reference_code: str
+    holder_name: str
+    iban: str | None = None
+    association_reason: str
+
+
+class BankHistoryV2EventRead(BankHistoryEventRead):
+    movement_date: date | None = None
+
+
+class BankHistoryV2Response(BankHistoryResponse):
+    associated_candidates: list[
+        BankAssociatedCandidateRead
+    ]
+
+    pending_candidates: list[
+        BankAssociatedCandidateRead
+    ]
+
+    associated_codes: list[str]
+    associated_ibans: list[str]
+
+    events: list[BankHistoryV2EventRead]

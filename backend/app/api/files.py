@@ -28,6 +28,10 @@ from app.schemas.calendar_file import (
     BankFileProcessingRead,
     BankHistoryResponse,
     BankSearchResponse,
+    BankSearchV2Request,
+    BankSearchV2Response,
+    BankHistoryV2Request,
+    BankHistoryV2Response,
     CalendarDaySummary,
     CalendarFileRead,
 )
@@ -36,6 +40,10 @@ from app.services.bank_search_service import (
     get_bank_index_status,
     rebuild_bank_index,
     search_bank_candidates,
+)
+from app.services.bank_search_v2 import (
+    search_bank_candidates_v2,
+    get_bank_history_v2,
 )
 from app.services.calendar_service import (
     get_calendar_file_contents,
@@ -167,6 +175,40 @@ def read_bank_history(
         query=q,
         candidate_id=candidate_id,
         months=months,
+    )
+
+
+@router.post(
+    "/bank-search-v2",
+    response_model=BankSearchV2Response,
+)
+def search_bank_history_candidates_v2(
+    request: BankSearchV2Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    del current_user
+
+    return search_bank_candidates_v2(
+        db,
+        **request.model_dump(),
+    )
+
+
+@router.post(
+    "/bank-history-v2",
+    response_model=BankHistoryV2Response,
+)
+def read_bank_history_v2(
+    request: BankHistoryV2Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    del current_user
+
+    return get_bank_history_v2(
+        db,
+        **request.model_dump(),
     )
 
 
