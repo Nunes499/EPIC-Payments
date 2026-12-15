@@ -263,6 +263,7 @@ def make_row(
     role="normal",
     reason="0000",
     file_id=1,
+    stored_description=None,
 ):
     day = (
         today - timedelta(days=days)
@@ -281,7 +282,11 @@ def make_row(
         iban,
         "44.90",
         reason,
-        legacy.get_reason_description(reason),
+        (
+            legacy.get_reason_description(reason)
+            if stored_description is None
+            else stored_description
+        ),
         str(reference),
         int(reference),
     )
@@ -313,8 +318,22 @@ def add(*args, **kwargs):
     )
 
 add("B214741", 120, "SET", 1)
-add("B214741", 70, "OUT", 1, reason="MD01")
-add("C214741", 38, "NOV", 1, reason="MD01")
+from app.services.bank_reason_codes import (
+    UNKNOWN_REASON_DESCRIPTION,
+)
+
+add(
+    "B214741", 70, "OUT", 1,
+    reason="MD01",
+    file_id=2,
+    stored_description=UNKNOWN_REASON_DESCRIPTION,
+)
+
+add(
+    "C214741", 38, "NOV", 1,
+    reason="MD01",
+    stored_description="Descricao original do banco para MD01.",
+)
 add("D214741", 8, "DEZ", 1)
 
 # Same movement in PDF and XML.
@@ -322,6 +341,7 @@ add(
     "C214741", 38, "NOV", 1,
     reason="MD01",
     file_id=2,
+    stored_description=UNKNOWN_REASON_DESCRIPTION,
 )
 
 # Same holder, another IBAN.
@@ -335,6 +355,8 @@ add(
     "D214741", 7, "DEZ", 1,
     role="returned",
     reason="MD06",
+    file_id=2,
+    stored_description=UNKNOWN_REASON_DESCRIPTION,
 )
 
 add(
@@ -508,37 +530,61 @@ print("SUCESSO: Pesquisa HTTP por nome.")
 
 first = search(holder_number="214741")
 
-assert len(first["candidates"]) == 9
-assert first["total_candidates"] > 9
+assert len(first["candidates"]) == 6
+assert first["total_candidates"] > 6
 assert first["has_more"]
-assert first["next_offset"] == 9
+assert first["next_offset"] == 6
 
 assert first["candidates"][0][
     "bank_reference_code"
 ] == "214741"
 
-second = search(
-    holder_number="214741",
-    offset=first["next_offset"],
-)
+# Validate every page until all candidates are returned.
+seen = set()
+page = first
+offset = 0
 
-first_ids = {
-    item["candidate_id"]
-    for item in first["candidates"]
-}
+while True:
+    candidates = page["candidates"]
 
-second_ids = {
-    item["candidate_id"]
-    for item in second["candidates"]
-}
+    assert 1 <= len(candidates) <= 6
 
-assert first_ids.isdisjoint(second_ids)
+    assert page["total_candidates"] == (
+        first["total_candidates"]
+    )
 
-assert len(first_ids | second_ids) == (
-    first["total_candidates"]
-)
+    page_ids = {
+        item["candidate_id"]
+        for item in candidates
+    }
 
-print("SUCESSO: Nove cartoes e paginacao HTTP.")
+    assert len(page_ids) == len(candidates)
+    assert seen.isdisjoint(page_ids)
+
+    seen.update(page_ids)
+
+    if not page["has_more"]:
+        assert page["next_offset"] is None
+        break
+
+    assert len(candidates) == 6
+    assert page["next_offset"] == offset + len(candidates)
+
+    offset = page["next_offset"]
+
+    assert offset < first["total_candidates"]
+
+    page = search(
+        holder_number="214741",
+        offset=offset,
+    )
+
+assert len(seen) == first["total_candidates"]
+
+print("SUCESSO: Seis cartoes iniciais.")
+print("SUCESSO: Paginacao de seis em seis.")
+print("SUCESSO: Todos os candidatos preservados.")
+print("SUCESSO: Nenhum candidato duplicado.")
 
 by_code = search(send_code="C214741")
 
@@ -635,6 +681,97 @@ assert any(
     event["reason_code"] == "MD01"
     for event in result["events"]
 )
+
+# XML with old descriptions must use the current dictionary.
+for code in ("MD01", "MD06"):
+    xml_events = [
+        event for event in result["events"]
+        if event["reason_code"] == code
+        and len(event["documents"]) == 1
+        and event["documents"][0]["file_type"] == "xml"
+    ]
+
+    assert xml_events
+    assert all(
+        event["reason_description"] ==
+        legacy.get_reason_description(code)
+        for event in xml_events
+    )
+
+assert duplicates[0]["reason_description"] == (
+    "Descricao original do banco para MD01."
+)
+
+from app.services.bank_search_history import (
+    build_history_events,
+    reason_description_for_row,
+)
+
+# Check PDF priority in both input orders.
+pair = [
+    dict(row) for row in db.execute("""
+        SELECT m.*, f.file_type
+        FROM bank_index_movements m
+        JOIN bank_index_files f
+          ON f.file_id = m.file_id
+        WHERE m.logical_batch_id = 'NOV'
+          AND m.collection_reference = '1'
+    """).fetchall()
+]
+
+assert len(pair) == 2
+
+for ordered in (pair, list(reversed(pair))):
+    events = build_history_events(ordered)
+    assert len(events) == 1
+    assert len(events[0]["documents"]) == 2
+    assert events[0]["reason_description"] == (
+        "Descricao original do banco para MD01."
+    )
+
+xml_row = next(
+    row for row in pair if row["file_type"] == "xml"
+)
+
+pdf_row = next(
+    row for row in pair if row["file_type"] == "pdf"
+)
+
+# Unknown XML code keeps the warning.
+unknown_xml = dict(xml_row, reason_code="ZZ99")
+
+assert reason_description_for_row(unknown_xml)[1] == (
+    UNKNOWN_REASON_DESCRIPTION
+)
+
+# Unknown PDF code preserves the original description.
+unknown_pdf = dict(
+    pdf_row,
+    reason_code="ZZ99",
+    reason_description="Motivo original do banco.",
+)
+
+assert reason_description_for_row(unknown_pdf)[1] == (
+    "Motivo original do banco."
+)
+
+# Missing PDF description falls back to the known dictionary.
+empty_pdf = dict(pdf_row, reason_description="")
+
+assert reason_description_for_row(empty_pdf)[1] == (
+    legacy.get_reason_description("MD01")
+)
+
+# Indexed XML data is not modified.
+assert xml_row["reason_description"] == (
+    UNKNOWN_REASON_DESCRIPTION
+)
+
+print("SUCESSO: Descricoes XML antigas atualizadas.")
+print("SUCESSO: Descricoes MD01 e MD06 validadas.")
+print("SUCESSO: Prioridade PDF independente da ordem.")
+print("SUCESSO: Codigos desconhecidos tratados.")
+print("SUCESSO: Dados originais preservados.")
 
 short = history(selected_id, months=3)
 

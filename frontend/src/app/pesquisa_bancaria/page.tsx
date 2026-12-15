@@ -126,14 +126,11 @@ type BankHistoryResponse = {
 };
 
 const IBAN_GROUP_COLORS = [
-  "#e9e0f8",
-  "#d7f4ed",
-  "#dcecfb",
-  "#f9f2cf",
-  "#f9f2cf",
-  "#f9f2cf",
-  "#fbe1ce",
+  "#eaf5fb",
+  "#c5e1f1",
 ];
+
+const IBAN_LAST_GROUP_COLOR = "#075675";
 
 function compactIban(value: string | null | undefined) {
   return (value || "").replace(/\s+/g, "");
@@ -145,12 +142,16 @@ function ibanGroups(value: string | null | undefined) {
 
 function ibanGroupColor(index: number, total: number) {
   if (index === total - 1) {
-    return IBAN_GROUP_COLORS[6];
+    return IBAN_LAST_GROUP_COLOR;
   }
 
-  return IBAN_GROUP_COLORS[
-    Math.min(index, 5)
-  ];
+  return IBAN_GROUP_COLORS[index % 2];
+}
+
+function ibanGroupTextColor(index: number, total: number) {
+  return index === total - 1
+    ? "#ffffff"
+    : "#123f58";
 }
 
 function IbanDisplay({
@@ -195,7 +196,10 @@ function IbanDisplay({
               index,
               groups.length,
             ),
-            color: "#163449",
+            color: ibanGroupTextColor(
+              index,
+              groups.length,
+            ),
             fontFamily:
               'Consolas, "Courier New", monospace',
             fontSize: compact
@@ -1062,6 +1066,9 @@ export default function PesquisaBancariaPage() {
             <span
               class="iban-print-group"
               style="background:${ibanGroupColor(
+                index,
+                groups.length,
+              )};color:${ibanGroupTextColor(
                 index,
                 groups.length,
               )}"

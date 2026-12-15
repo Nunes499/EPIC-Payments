@@ -6,6 +6,12 @@ import json
 from datetime import date
 from decimal import Decimal
 
+from app.services.bank_reason_codes import (
+    BANK_REASON_CODES,
+    UNKNOWN_REASON_DESCRIPTION,
+    get_reason_description,
+)
+
 from app.services.bank_search_candidates import (
     candidate_id,
     movement_identity,
@@ -145,6 +151,35 @@ def document_from_row(row):
     }
 
 
+def reason_description_for_row(row):
+    """Resolve descriptions without changing indexed movements."""
+    code = str(row.get("reason_code") or "").strip().upper()
+    file_type = str(row.get("file_type") or "").strip().lower()
+    stored = str(row.get("reason_description") or "")
+
+    # Preserve a meaningful description from the original PDF.
+    if (
+        file_type == "pdf"
+        and stored.strip()
+        and stored.strip() != UNKNOWN_REASON_DESCRIPTION
+    ):
+        return 3, stored
+
+    # XML descriptions always use the current dictionary.
+    if code in BANK_REASON_CODES:
+        return 2, get_reason_description(code)
+
+    # Preserve original descriptions from other supported sources.
+    if (
+        file_type != "xml"
+        and stored.strip()
+        and stored.strip() != UNKNOWN_REASON_DESCRIPTION
+    ):
+        return 2, stored
+
+    return 1, UNKNOWN_REASON_DESCRIPTION
+
+
 def make_event(row):
     role = str(
         row.get("inferred_role") or "normal"
@@ -191,8 +226,8 @@ def make_event(row):
             row.get("reason_code") or ""
         ).upper(),
 
-        "reason_description": str(
-            row.get("reason_description") or ""
+        "reason_description": (
+            reason_description_for_row(row)[1]
         ),
 
         "collection_reference": (
@@ -219,14 +254,23 @@ def make_event(row):
 
 def build_history_events(rows):
     events = {}
+    description_priorities = {}
 
     for row in rows:
         key = event_identity(row)
         current = events.get(key)
 
+        priority, description = reason_description_for_row(row)
+
         if current is None:
             events[key] = make_event(row)
+            description_priorities[key] = priority
             continue
+
+        # PDF descriptions take precedence regardless of row order.
+        if priority > description_priorities[key]:
+            current["reason_description"] = description
+            description_priorities[key] = priority
 
         document = document_from_row(row)
 
@@ -243,7 +287,6 @@ def build_history_events(rows):
         for field in [
             "message_id",
             "original_message_id",
-            "reason_description",
             "related_file_id",
         ]:
             if not current.get(field) and row.get(field):

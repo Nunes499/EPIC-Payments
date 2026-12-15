@@ -5,7 +5,7 @@ import unicodedata
 from difflib import SequenceMatcher
 
 
-INITIAL_CANDIDATES = 9
+INITIAL_CANDIDATES = 6
 MIN_IBAN_DIGITS = 6
 
 

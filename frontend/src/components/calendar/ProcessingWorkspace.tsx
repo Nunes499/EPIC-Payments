@@ -3034,10 +3034,6 @@ printWindow.focus();
               margin: 4mm 0 1.8mm;
             }
 
-            .report-page-continuation .section-heading {
-              margin-top: 0;
-            }
-
             .section-heading div {
               display: flex;
               align-items: baseline;
@@ -3321,9 +3317,6 @@ printWindow.focus();
     type PrintPage = {
       page: HTMLElement;
       content: HTMLElement;
-      section: HTMLElement | null;
-      table: HTMLTableElement | null;
-      body: HTMLTableSectionElement | null;
       footer: HTMLElement;
       pageNumber: HTMLElement;
     };
@@ -3341,16 +3334,14 @@ printWindow.focus();
         pagesRoot.replaceChildren();
         const pages: PrintPage[] = [];
 
-        const createPage = (
-          source: PrintSource | null,
-          continuation: boolean,
-        ): PrintPage => {
+        const createPage = (): PrintPage => {
           const firstPage = pages.length === 0;
           const page = reportDocument.createElement("section");
+
           page.className = firstPage
             ? "report-page report-page-first"
             : "report-page report-page-continuation";
-          page.dataset.sectionType = source?.kind || "summary";
+
           const content = reportDocument.createElement("div");
           content.className = "report-content";
 
@@ -3359,40 +3350,55 @@ printWindow.focus();
             content.appendChild(summaryTemplate.content.cloneNode(true));
           }
 
-          let section: HTMLElement | null = null;
-          let table: HTMLTableElement | null = null;
-          let body: HTMLTableSectionElement | null = null;
-          if (source) {
-            section = source.section.cloneNode(true) as HTMLElement;
-            table = section.querySelector<HTMLTableElement>("table");
-            body = section.querySelector<HTMLTableSectionElement>("tbody");
-            if (!table || !body) {
-              throw new Error("Não foi possível preparar a tabela de cobranças.");
-            }
-            body.replaceChildren();
-            if (continuation) {
-              section.querySelector(".section-heading small")?.remove();
-            }
-            content.appendChild(section);
-          } else {
-            const empty = reportDocument.createElement("p");
-            empty.textContent = "Não existem cobranças para apresentar.";
-            content.appendChild(empty);
-          }
           page.appendChild(content);
 
           const footer = reportDocument.createElement("footer");
           const brand = reportDocument.createElement("span");
-          brand.textContent = "EPIC PAYMENTS · RELATÓRIO DE RECUPERAÇÃO";
+          brand.textContent = "EPIC PAYMENTS \u00b7 RELAT\u00d3RIO DE RECUPERA\u00c7\u00c3O";
+
           const pageNumber = reportDocument.createElement("span");
-          pageNumber.textContent = `Página ${pages.length + 1}`;
+          pageNumber.textContent = `P\u00e1gina ${pages.length + 1}`;
+
           footer.append(brand, pageNumber);
           page.appendChild(footer);
           pagesRoot.appendChild(page);
 
-          const context = { page, content, section, table, body, footer, pageNumber };
+          const context = {
+            page,
+            content,
+            footer,
+            pageNumber,
+          };
+
           pages.push(context);
           return context;
+        };
+
+        const appendSection = (
+          context: PrintPage,
+          source: PrintSource,
+          continuation: boolean,
+        ) => {
+          const section = source.section.cloneNode(true) as HTMLElement;
+
+          const table = section.querySelector<HTMLTableElement>("table");
+          const body = section.querySelector<HTMLTableSectionElement>("tbody");
+
+          if (!table || !body) {
+            throw new Error(
+              "N\u00e3o foi poss\u00edvel preparar a tabela de cobran\u00e7as.",
+            );
+          }
+
+          body.replaceChildren();
+
+          if (continuation) {
+            section.querySelector(".section-heading small")?.remove();
+          }
+
+          context.content.appendChild(section);
+
+          return { section, table, body };
         };
 
         // CSS uses millimetres. Measure that scale in the actual report window,
@@ -3408,59 +3414,86 @@ printWindow.focus();
         ) - 1; // One extra CSS pixel covers fractional border rounding.
 
         const fits = (context: PrintPage): boolean => {
-          if (!context.table) return true;
-          return context.table.getBoundingClientRect().bottom <= limitFor(context);
+          const limit = limitFor(context);
+
+          return (
+            Array.from(context.content.children).every(
+              (element) =>
+                element.getBoundingClientRect().bottom <= limit,
+            ) &&
+            Array.from(
+              context.content.querySelectorAll("table"),
+            ).every(
+              (table) =>
+                table.getBoundingClientRect().bottom <= limit,
+            )
+          );
         };
 
         for (const source of sources) {
-          // A new section always starts on a new sheet, even if the previous
-          // recovered page contains only a handful of rows.
-          let current = createPage(source, false);
-          for (const sourceRow of source.rows) {
-            // Preserve the existing first-page presentation for recovered rows.
-            // Unpaid pages have NO fixed row limit: every row is measured.
-            if (
-              source.kind === "recovered" &&
-              current.page.classList.contains("report-page-first") &&
-              (current.body?.rows.length || 0) >= 20
-            ) {
-              current = createPage(source, true);
-            }
+          if (source.rows.length === 0) continue;
 
+          // Reuse the previous page when there is available space.
+          let current = pages[pages.length - 1] || createPage();
+
+          let active = appendSection(current, source, false);
+
+          for (const [index, sourceRow] of source.rows.entries()) {
             const row = sourceRow.cloneNode(true) as HTMLTableRowElement;
-            current.body!.appendChild(row);
-            if (!fits(current)) {
-              row.remove();
 
-              if (current.body!.rows.length === 0) {
-                if (!current.page.classList.contains("report-page-first")) {
-                  throw new Error(
-                    "Uma cobrança é maior do que a área imprimível de uma folha A4. " +
-                    "Nenhuma linha foi cortada: é necessário rever esse conteúdo.",
-                  );
-                }
-                // An exceptionally tall first row may fit without the cover.
-                // Keep header/summary on page one and move the whole row.
-                current.section?.remove();
-                current.section = null;
-                current.table = null;
-                current.body = null;
-                current.page.dataset.sectionType = "summary";
-              }
+            active.body.appendChild(row);
 
-              current = createPage(source, true);
-              current.body!.appendChild(row);
-              if (!fits(current)) {
+            if (fits(current)) continue;
+
+            row.remove();
+
+            // Never leave an empty table or orphan section heading.
+            if (active.body.rows.length === 0) {
+              active.section.remove();
+
+              const hasPreviousSection = Boolean(
+                current.content.querySelector(".report-section"),
+              );
+
+              if (
+                !current.page.classList.contains("report-page-first") &&
+                !hasPreviousSection
+              ) {
                 throw new Error(
-                  "Uma cobrança não cabe inteira numa página A4. " +
-                  "O relatório foi bloqueado para não ocultar informação.",
+                  "Uma cobran\u00e7a n\u00e3o cabe inteira numa folha A4.",
                 );
               }
+            }
+
+            // Only create a new page when the next complete row cannot fit.
+            current = createPage();
+
+            active = appendSection(
+              current,
+              source,
+              index > 0,
+            );
+
+            active.body.appendChild(row);
+
+            if (!fits(current)) {
+              throw new Error(
+                "Uma cobran\u00e7a n\u00e3o cabe inteira numa folha A4. " +
+                "O relat\u00f3rio foi bloqueado para preservar a informa\u00e7\u00e3o.",
+              );
             }
           }
         }
 
-        if (pages.length === 0) createPage(null, false);
+        if (pages.length === 0) {
+          const emptyPage = createPage();
+          const empty = reportDocument.createElement("p");
+
+          empty.textContent = "N\u00e3o existem cobran\u00e7as para apresentar.";
+
+          emptyPage.content.appendChild(empty);
+        }
+
         pages.forEach((context, index) => {
           context.pageNumber.textContent = `Página ${index + 1} de ${pages.length}`;
         });
@@ -3488,11 +3521,39 @@ printWindow.focus();
         }
         for (const context of pages) {
           if (!fits(context)) {
-            throw new Error("Foi detetada sobreposição com o rodapé. Volte a gerar o relatório.");
+            throw new Error(
+              "Foi detetada sobreposi\u00e7\u00e3o com o rodap\u00e9.",
+            );
           }
-          for (const row of Array.from(context.body?.rows || [])) {
+
+          const bodies = Array.from(
+            context.content.querySelectorAll<HTMLTableSectionElement>(
+              ".report-section tbody",
+            ),
+          );
+
+          if (bodies.some((body) => body.rows.length === 0)) {
+            throw new Error("Foi detetada uma tabela vazia.");
+          }
+
+          if (
+            !context.page.classList.contains("report-page-first") &&
+            bodies.length === 0
+          ) {
+            throw new Error("Foi detetada uma p\u00e1gina vazia.");
+          }
+
+          const rows = Array.from(
+            context.content.querySelectorAll<HTMLTableRowElement>(
+              "tbody > tr",
+            ),
+          );
+
+          for (const row of rows) {
             if (row.getBoundingClientRect().bottom > limitFor(context)) {
-              throw new Error("Uma linha ultrapassa a área de impressão segura.");
+              throw new Error(
+                "Uma linha ultrapassa a \u00e1rea de impress\u00e3o segura.",
+              );
             }
           }
         }
