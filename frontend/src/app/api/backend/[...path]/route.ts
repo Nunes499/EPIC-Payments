@@ -312,7 +312,7 @@ async function proxyRequest(
    * O JWT só existe no servidor/Worker:
    * é lido do cookie HttpOnly e convertido
    * em Bearer apenas para a chamada ao
-   * backend Render.
+   * backend da aplicacao.
    */
   headers.set(
     "Authorization",
