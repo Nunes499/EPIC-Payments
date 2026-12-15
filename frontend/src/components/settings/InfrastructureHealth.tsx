@@ -272,20 +272,6 @@ export default function InfrastructureHealth() {
 
   useEffect(() => {
     void loadHealth();
-
-    const interval =
-      window.setInterval(
-        () => {
-          void loadHealth();
-        },
-        60_000,
-      );
-
-    return () => {
-      window.clearInterval(
-        interval,
-      );
-    };
   }, [loadHealth]);
 
 

@@ -270,13 +270,6 @@ export default function CloudArchitecture() {
 
   useEffect(() => {
     void loadData();
-
-    const interval = window.setInterval(
-      () => void loadData(),
-      60_000,
-    );
-
-    return () => window.clearInterval(interval);
   }, [loadData]);
 
   if (loading) {

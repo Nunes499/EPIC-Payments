@@ -144,10 +144,6 @@ export default function CloudIntegrity() {
 
   useEffect(() => {
     void loadIntegrity();
-    const interval = window.setInterval(() => {
-      void loadIntegrity();
-    }, 60_000);
-    return () => window.clearInterval(interval);
   }, [loadIntegrity]);
 
   if (loading) {

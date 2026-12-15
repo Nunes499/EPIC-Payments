@@ -274,20 +274,6 @@ export default function NeonStorageUsage() {
 
   useEffect(() => {
     void loadUsage();
-
-    const interval =
-      window.setInterval(
-        () => {
-          void loadUsage();
-        },
-        60_000,
-      );
-
-    return () => {
-      window.clearInterval(
-        interval,
-      );
-    };
   }, [loadUsage]);
 
 

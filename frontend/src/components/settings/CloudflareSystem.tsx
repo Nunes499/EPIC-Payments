@@ -331,13 +331,8 @@ export default function CloudflareSystem() {
       void loadMetrics();
     }, 0);
 
-    const interval = window.setInterval(() => {
-      void loadMetrics();
-    }, 60_000);
-
     return () => {
       window.clearTimeout(initialLoad);
-      window.clearInterval(interval);
     };
   }, [loadMetrics]);
 
