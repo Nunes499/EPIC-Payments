@@ -9,6 +9,7 @@ import {
 import {
   CalendarDays,
   CreditCard,
+  Link2,
   ReceiptText,
   Search,
   Settings,
@@ -52,6 +53,9 @@ export default function Sidebar() {
       icon: ReceiptText,
       href: "/criar_referencia",
     },
+    ...(isAdmin && process.env.NODE_ENV === "development"
+      ? [{ label: "Pay by Link", icon: Link2, href: "/pay_by_link" }]
+      : []),
     {
       label: "Pagamentos",
       icon: CreditCard,
