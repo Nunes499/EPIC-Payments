@@ -4,17 +4,29 @@ import { useState, type FormEvent } from "react";
 import { ShieldCheck, Link2, Smartphone, CheckCircle2, Mail, CreditCard, Wifi, BatteryFull, ChevronLeft, MessageSquare } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import AppLayout from "@/components/layout/AppLayout";
+import SmsForm from "./SmsForm";
+import LinkStatus from "./LinkStatus";
 import s from "./preview.module.css";
 
 const channels = { NONE: "Apenas gerar link", SMS: "SMS", EMAIL: "Email", BOTH: "SMS e email" };
 
 export default function PayByLink() {
+  const [demo, setDemo] = useState(false);
   const { user, loading } = useAuth();
   if (loading) return <p>A verificar o acesso…</p>;
   if (process.env.NODE_ENV !== "development" || user?.role !== "admin") {
     return <p>Área indisponível.</p>;
   }
-  return <AppLayout hideHeader><Simulator /></AppLayout>;
+  return <AppLayout hideHeader>
+    <div className={s.wrap}>
+      <nav className={s.switcher} aria-label="Pay by Link">
+        <button aria-pressed={!demo} onClick={() => setDemo(false)}>SMS individual · EasyPay</button>
+        <button aria-pressed={demo} onClick={() => setDemo(true)}>Simulador anterior</button>
+      </nav>
+      <div hidden={demo}><SmsForm /></div>
+      {demo && <Simulator />}
+    </div>
+  </AppLayout>;
 }
 
 const initial = {
@@ -96,6 +108,7 @@ function Simulator() {
       </div>
       <strong><ShieldCheck size={18}/> Modo de testes</strong>
     </header>
+    <LinkStatus />
     <div className={s.grid}>
       <form className={s.card} autoComplete="off" onSubmit={simulate} onChange={clear}
         onReset={() => { clear(); setDraft(initial); setTab("SMS"); }}>

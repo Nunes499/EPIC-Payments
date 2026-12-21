@@ -156,6 +156,7 @@ export default function Sidebar() {
                   }
                 >
                   {item.label}
+                  {item.href === "/pay_by_link" && <span className={styles.beta}>BETA</span>}
                 </span>
 
                 <span
