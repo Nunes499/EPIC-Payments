@@ -28,6 +28,8 @@ export class EpicBackend extends DurableObject {
       "CLOUDFLARE_D1_DATABASE_ID",
       "CLOUDFLARE_D1_API_TOKEN",
       "CLOUDFLARE_MONITORING_API_TOKEN",
+      "EPIC_LINK_MODE",
+      "EPIC_LINK_USERS",
       "EASYPAY_ACCOUNT_ID",
       "EASYPAY_API_KEY",
       "EASYPAY_API_URL",

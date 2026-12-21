@@ -36,7 +36,7 @@ class TestSms(unittest.TestCase):
 
     def prepare(self):
         _, data = self.sms.handle("local", {"prepare": ORDER}, config)
-        return dict(token=data["token"], code=self.sms.pending[2])
+        return dict(token=data["token"], confirm=True,review=data["review"])
 
     def test_simulation(self):
         service = sms.Sms(self.directory)
@@ -58,10 +58,10 @@ class TestSms(unittest.TestCase):
             self.assertEqual(self.sms.handle("local", {"prepare": dict(ORDER, **changes)}, config)[0], 422)
         self.conn.assert_not_called()
 
-    def test_code(self):
+    def test_confirmation(self):
         data = self.prepare()
         self.assertEqual(self.sms.handle("other", data, config)[0], 403)
-        self.assertEqual(self.sms.handle("local", dict(data,code="invalid"), config)[0], 403)
+        self.assertEqual(self.sms.handle("local", dict(data,confirm=False), config)[0], 403)
         self.assertEqual(self.sms.handle("local", data, config)[0], 403)
         self.conn.assert_not_called()
 

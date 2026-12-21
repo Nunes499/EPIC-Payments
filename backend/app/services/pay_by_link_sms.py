@@ -99,7 +99,7 @@ def payload(d, key):
                              capture=dict(descriptive=d["description"], key=key)))
 
 
-def create(config, body):
+def create(config, body, *, keep_id=False):
     headers = {"AccountId": config["EASYPAY_ACCOUNT_ID"], "ApiKey": config["EASYPAY_API_KEY"],
                "Accept": "application/json", "Content-Type": "application/json"}
     conn = http.client.HTTPSConnection(HOST, timeout=40)
@@ -111,7 +111,10 @@ def create(config, body):
         if res.status == 201:
             record = json.loads(res.read(262144))
             if isinstance(record.get("id"), str) and record["id"].strip():
-                return 200, {"created": True, "sms": record.get("communication_channels") == ["SMS"]}
+                result = {"created": True, "sms": record.get("communication_channels") == ["SMS"]}
+                if keep_id:
+                    result["provider_id"] = record["id"]
+                return 200, result
         return 502, {"error": "unknown"}
     finally:
         conn.close()
@@ -125,37 +128,37 @@ class Sms:
         self.lock = threading.Lock()
 
     def handle(self, auth, data, config):
+        if not isinstance(data, dict):
+            return 422, {}
+        if data == {"access": True}:
+            return 200, {"allowed": True}
+        if data == {"recent": True}:
+            result = {"countries": {r: numbers.country_code_for_region(r)
+                                    for r in sorted(numbers.SUPPORTED_REGIONS)}, "live": self.live}
+            try:
+                result["items"] = history(self.directory, config().get("EASYPAY_ACCOUNT_ID"))
+            except (ValueError, sqlite3.Error, OSError):
+                result["items"] = None
+            return 200, result
         if not self.lock.acquire(False):
             return 409, {"error": "busy"}
         try:
-            if not isinstance(data, dict):
-                return 422, {}
-            if data == {"recent": True}:
-                result = {"countries": {r: numbers.country_code_for_region(r)
-                                        for r in sorted(numbers.SUPPORTED_REGIONS)}, "live": self.live}
-                try:
-                    result["items"] = history(self.directory, config().get("EASYPAY_ACCOUNT_ID"))
-                except (ValueError, sqlite3.Error, OSError):
-                    result["items"] = None
-                return 200, result
             if set(data) == {"prepare"}:
                 self.pending = None
                 d = normalize(data["prepare"])
                 if not self.live:
                     return 200, {"mode": "simulation", "review": d}
                 token = secrets.token_hex(16)
-                code = f"{secrets.randbelow(1000000):06d}"
-                self.pending = (auth, token, code, d, time.monotonic() + 180)
-                print(f"EasyPay REAL | {d['amount']} EUR | termina em {d['phone'][-3:]} | codigo {code} (3 min)", flush=True)
+                self.pending = (auth, token, d, time.monotonic() + 180)
                 return 200, {"mode": "live", "review": d, "token": token}
-            if not self.live or not self.pending or set(data) != {"token", "code"}:
+            if not self.live or not self.pending or set(data) != {"token", "confirm", "review"}:
                 return 403, {}
-            owner, token, code, d, deadline = self.pending
+            owner, token, d, deadline = self.pending
             if owner != auth or data["token"] != token:
                 return 403, {}
             self.pending = None
-            if data["code"] != code or time.monotonic() >= deadline:
-                return 403, {"error": "code"}
+            if data["confirm"] is not True or data["review"] != d or time.monotonic() >= deadline:
+                return 403, {"error": "expired"}
             d = normalize(d)
             cfg = config()
             if ((cfg.get("EASYPAY_API_URL") or "").rstrip("/") != "https://" + HOST + "/2.0"

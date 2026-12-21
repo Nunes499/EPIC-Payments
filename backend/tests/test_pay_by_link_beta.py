@@ -25,6 +25,13 @@ class Beta(unittest.TestCase):
         self.directory = Path(tmp.name)
         self.sms = Sms(self.directory, True)
 
+    def test_parallel_reads(self):
+        with self.sms.lock:
+            self.assertEqual(self.sms.handle("session", {"access":True}, cfg)[0], 200)
+            self.assertEqual(self.sms.handle("session", {"recent":True}, cfg)[0], 200)
+            self.assertEqual(self.sms.handle("session", {"prepare":order(1)}, cfg)[0], 409)
+            self.assertEqual(self.sms.handle("session", {"confirm":True}, cfg)[0], 409)
+
     def test_mobile(self):
         for raw, country, normalized in [
             ("+351 910 000 000","PT","+351910000000"), ("00351910000000","PT","+351910000000"),
@@ -54,7 +61,7 @@ class Beta(unittest.TestCase):
     def test_history(self, create, log):
         for i in range(12):
             _, data = self.sms.handle("session", {"prepare":order(i)}, cfg)
-            self.sms.handle("session",dict(token=data["token"],code=self.sms.pending[2]), cfg)
+            self.sms.handle("session",dict(token=data["token"],confirm=True,review=data["review"]), cfg)
         service = Sms(self.directory)
         _, result = service.handle("session", {"recent":True}, cfg)
         self.assertEqual([row["member"] for row in result["items"]],[f"A{i}" for i in range(11,1,-1)])

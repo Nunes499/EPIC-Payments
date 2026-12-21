@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -37,6 +38,21 @@ export default function Sidebar() {
     user?.role === "admin";
 
 
+  const [linkUser, setLinkUser] = useState<number | null>(null);
+  const uid = user?.id;
+  useEffect(() => {
+    if (!uid) return;
+    const controller = new AbortController();
+    fetch("/api/backend/pay-by-link/sms", {
+      method: "POST", cache: "no-store", signal: controller.signal,
+      headers: {"Content-Type":"application/json"}, body: JSON.stringify({access:true}),
+    }).then(async r => {
+      const allowed = r.ok && (await r.json()).allowed === true;
+      if (!controller.signal.aborted) setLinkUser(allowed ? uid : null);
+    }).catch(() => { if (!controller.signal.aborted) setLinkUser(null); });
+    return () => controller.abort();
+  }, [uid]);
+
   const commonItems = [
     {
       label: "Calendário",
@@ -53,7 +69,7 @@ export default function Sidebar() {
       icon: ReceiptText,
       href: "/criar_referencia",
     },
-    ...(isAdmin && process.env.NODE_ENV === "development"
+    ...(uid && linkUser === uid
       ? [{ label: "Pay by Link", icon: Link2, href: "/pay_by_link" }]
       : []),
     {

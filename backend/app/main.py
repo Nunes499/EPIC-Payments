@@ -16,6 +16,7 @@ from app.api import (
     system_router,
     users_router,
 )
+from app.api.pay_by_link import router as pay_by_link_router
 from app.core.config import settings
 from app.database.session import (
     SessionLocal,
@@ -99,6 +100,7 @@ app.include_router(
 app.include_router(
     communication_router
 )
+app.include_router(pay_by_link_router)
 app.include_router(
     payments_router
 )

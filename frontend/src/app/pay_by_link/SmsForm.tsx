@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MessageSquare, ShieldCheck, Send } from "lucide-react";
+import { ShieldCheck, Send, ChevronLeft, Wifi, BatteryFull, Video, RefreshCw, History, X, Link2 } from "lucide-react";
+import Validity, { today, add, pt } from "./Validity";
 import s from "./preview.module.css";
 
 type Order = { member:string; name:string; phone:string; amount:string; expires:string; description:string; methods:string[] };
 type Review = { mode:"simulation"|"live"; review:Order; token?:string };
 
-type Entry = Pick<Order,"member"|"phone"|"amount"|"expires"|"methods"> & { at:string; sms:boolean };
-type Index = { countries:Record<string,number>; items:Entry[]|null; live:boolean };
+type Entry = Pick<Order,"member"|"phone"|"amount"|"expires"|"methods"> & { at:string; sms:boolean; operator?:string; name?:string };
+type Index = { countries:Record<string,number>; items:Entry[]|null; shared?:boolean; live:boolean };
 const dateFormat = new Intl.DateTimeFormat("pt-PT", {dateStyle:"short", timeStyle:"short", timeZone:"Europe/Lisbon"});
 const names = new Intl.DisplayNames(["pt-PT"], {type:"region"});
 
@@ -18,7 +19,15 @@ export default function SmsForm() {
   const [done, setDone] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const form = useRef<HTMLFormElement>(null);
+  const modal = useRef<HTMLDialogElement>(null);
+  const [expires, setExpires] = useState(()=>add(today(),30));
+  const [draft,setDraft] = useState({amount:"",name:"",description:"Mensalidade EPIC Fitness"});
+  const [denied,setDenied] = useState(false);
+  const [generation,setGeneration] = useState(0);
+  const [uncertain,setUncertain] = useState(false);
+  useEffect(()=>{
+    if (review && modal.current && !modal.current.open) modal.current.showModal();
+  },[review]);
   const [index, setIndex] = useState<Index>();
   const [unavailable, setUnavailable] = useState(false);
   const [reload, setReload] = useState(0);
@@ -26,10 +35,14 @@ export default function SmsForm() {
   const codes = index?.countries ?? {PT:351};
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/backend/sandbox/pay-by-link/sms", {
+    fetch("/api/backend/pay-by-link/sms", {
       method:"POST", headers:{"Content-Type":"application/json"}, cache:"no-store",
       body:JSON.stringify({recent:true}), signal:controller.signal,
     }).then(async r => {
+      if (r.status===403 || r.status===401) {
+        if (!controller.signal.aborted) setDenied(true);
+        return;
+      }
       if (!r.ok) throw new Error();
       const data:Index = await r.json();
       if (data.countries?.PT !== 351 || !(data.items === null || Array.isArray(data.items))) throw new Error();
@@ -46,14 +59,14 @@ export default function SmsForm() {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/api/backend/sandbox/pay-by-link/sms", {
+      const r = await fetch("/api/backend/pay-by-link/sms", {
         method:"POST", headers:{"Content-Type":"application/json"}, cache:"no-store",
         body:JSON.stringify(body), signal:AbortSignal.timeout(60000),
       });
       const data = await r.json();
       if (r.status === 401) return setError("Volte a iniciar sessão.");
-      if (r.status === 403) return setError("Confirme o acesso de administrador e volte a rever os dados. O código é de utilização única.");
-      if (data.error === "duplicate") return setError("Já existe uma tentativa para este sócio, valor e validade neste computador. Consulte a EasyPay antes de repetir.");
+      if (r.status === 403) return setError("A confirmação expirou ou o acesso foi recusado. Volte a rever os dados.");
+      if (data.error === "duplicate") return setError("Já existe uma tentativa para este sócio, valor e validade no histórico de pedidos. Consulte a EasyPay antes de repetir.");
       if (data.error === "refused") return setError("Pedido recusado pela EasyPay (HTTP " + Number(data.http) + "). Verifique os dados e a permissão link:create.");
       if (data.error === "busy") return setError("Já existe um pedido em curso.");
       if (data.error === "config") return setError("Verifique a configuração local da EasyPay.");
@@ -69,8 +82,9 @@ export default function SmsForm() {
         setReview(data);
       }
     } catch {
+      if (sending) setUncertain(true);
       setError(sending ? "Resultado incerto. Não repita o pedido. Consulte o backoffice da EasyPay." :
-        "Não foi possível preparar o pedido. Confirme se iniciou o novo painel local.");
+        "Não foi possível preparar o pedido. Verifique o acesso ao serviço.");
     } finally {
       if (sending) setReview(undefined);
       pending.current = false;
@@ -80,97 +94,116 @@ export default function SmsForm() {
 
   function prepare(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || done || review || uncertain || !index) return;
+    if (expires < today()) return setError("Selecione uma validade a partir de hoje.");
+    if (!draft.name.trim() || !draft.description.trim()) return setError("Preencha o nome e a descrição.");
+    const normal = draft.amount.trim().replace(/\s*€$/, "").replace(",",".");
+    if (!/^[0-9]{1,7}(?:[.][0-9]{1,2})?$/.test(normal) || Number(normal)<=0.5) return setError("Indique um valor superior a 0,50 € com até duas casas decimais.");
     const f = new FormData(event.currentTarget);
     const methods = f.getAll("methods");
     if (!methods.length) return setError("Selecione pelo menos um método.");
     void request({prepare:{...Object.fromEntries(f), methods}});
   }
 
-  function confirmSms(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (live && review?.token) void request({token:review.token, code:new FormData(event.currentTarget).get("code")}, true);
+  function reset() {
+    setDraft({amount:"",name:"",description:"Mensalidade EPIC Fitness"});
+    setExpires(add(today(),30)); setRegion("PT"); setError(""); setDone("");
+    setGeneration(v=>v+1);
   }
-
+  if (denied) return <p role="alert">Sem acesso ao Pay by Link. Confirme a sessão e a autorização.</p>;
+  if (!index) return <p role="status">{unavailable?"Serviço indisponível. Confirme a versão do painel e a sessão.":"A verificar o acesso…"}</p>;
+  const amount = draft.amount.trim().replace(/\s*€$/, "").replace(",",".");
+  const price = /^[0-9]{1,7}([.][0-9]{1,2})?$/.test(amount) ? Number(amount).toFixed(2) : "—";
+  const first = draft.name.trim().split(/\s+/)[0];
+  const locked = busy || !!done || uncertain;
   return <>
     <header className={s.head}>
       <div><small>EasyPay · Pagamento individual</small><h1>Pay by Link</h1>
-        <p>O sócio recebe um link por SMS e escolhe entre os métodos que selecionar.</p></div>
-      <strong><ShieldCheck size={18}/>{live || index?.live ? "Produção · SMS real" : index ? "Simulação" : "Envio com confirmação"}</strong>
+        <p>Envie um link por SMS para o sócio escolher como pagar.</p></div>
+      <span><ShieldCheck size={16}/>{index.live?"Envio real":"Teste local · Sem envio"}</span>
     </header>
     <div className={s.grid}>
-      <form className={s.card} ref={form} onReset={() => setRegion("PT")} onSubmit={prepare} autoComplete="off" onChange={() => setError("")}>
-        <small>Dados do cliente</small><h2>Preparar link de pagamento</h2>
-        <fieldset className={s.fields} disabled={busy || !!review || !!done}>
-          <label>N.º de sócio<input name="member" required pattern="[A-Za-z]?[0-9]{1,15}" placeholder="A200"/></label>
-          <label>Nome do cliente<input name="name" required maxLength={100} placeholder="Nome completo"/></label>
+      <form className={s.card} key={generation} onSubmit={prepare} autoComplete="off" onChange={()=>setError("")}>
+        <small>Dados do cliente</small><h2>Preparar pagamento</h2>
+        <fieldset className={s.fields} disabled={locked}>
+          <label>N.º de sócio<input name="member" required pattern="[A-Za-z]?[0-9]{1,15}" title="Até 15 algarismos com uma letra inicial opcional" placeholder="A200"/></label>
+          <label>Nome do cliente<input name="name" value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})} required maxLength={100} placeholder="Nome completo"/></label>
           <div className={s.mobile}>
             <label htmlFor="sms-phone">Telemóvel</label>
             <div>
               <select aria-label="Indicativo do país" name="country" value={region}
-                onChange={event => setRegion(event.target.value)} title={names.of(region)}>
+                onChange={e=>setRegion(e.target.value)} title={names.of(region)}>
                 {Object.entries(codes).map(([iso,code]) =>
                   <option key={iso} value={iso} title={names.of(iso)}>({iso}) +{code}</option>)}
               </select>
-              <input id="sms-phone" name="phone" type="tel" required maxLength={24}
-                placeholder={region === "PT" ? "9XX XXX XXX" : "Número nacional"}/>
+              <input id="sms-phone" name="phone" type="tel" required maxLength={24} placeholder={region==="PT"?"9XX XXX XXX":"Número nacional"}/>
             </div>
           </div>
-          <label>Valor (€)<input name="amount" required inputMode="decimal" placeholder="5,00"/></label>
-          <label>Válido até (Lisboa)<input name="expires" type="date" required max="2037-12-31"/></label>
-          <label>Descrição<input name="description" required maxLength={120} defaultValue="Mensalidade EPIC Fitness"/></label>
+          <label>Valor (€)<input name="amount" required inputMode="decimal" placeholder="5,00 €" value={draft.amount}
+            onChange={e=>setDraft({...draft,amount:e.target.value})}
+            onBlur={()=>{if(price!=="—") setDraft({...draft,amount:price.replace(".",",")+" €"});}}/></label>
+          <Validity value={expires} change={day=>{setExpires(day);setError("");}}/>
+          <label>Descrição<input name="description" required maxLength={120} value={draft.description}
+            onChange={e=>setDraft({...draft,description:e.target.value})}/></label>
         </fieldset>
-        <fieldset className={s.options} disabled={busy || !!review || !!done}>
+        <fieldset disabled={locked} className={s.options}>
           <legend>Métodos disponíveis para o sócio</legend>
           <label><input type="checkbox" name="methods" value="MBW" defaultChecked/> MB WAY</label>
           <label><input type="checkbox" name="methods" value="MB" defaultChecked/> Multibanco</label>
         </fieldset>
-        {!review && !done && <div className={s.actions}>
-          <button type="submit" disabled={busy}>{busy ? "A preparar…" : "Rever dados"}</button>
-          <button type="reset" disabled={busy} onClick={() => setError("")}>Limpar</button>
-        </div>}
         {error && <p className={s.error} role="alert">{error}</p>}
-        {done && <><p className={s.ok} role="status">{done}</p>
-          <div className={s.actions}><button type="button" onClick={() => {form.current?.reset();setDone("");}}>Novo pedido</button></div></>}
+        {done && <p className={s.ok} role="status">{done}</p>}
+        <div className={s.actions}>
+          {done ? <button type="button" className={s.primary} onClick={reset}>Novo pedido</button> :
+           !uncertain && <><button type="submit" className={s.primary} disabled={busy || !!review}><Link2 size={17}/>
+             {busy?"A aguardar…":index.live?"Criar link e enviar SMS":"Rever dados"}</button>
+           <button type="button" disabled={busy} onClick={reset}>Limpar</button></>}
+        </div>
       </form>
       <aside className={s.side}>
-        <MessageSquare size={24}/><h2>SMS da EasyPay</h2>
-        {!d && <p>A EasyPay define o texto da mensagem. «Rever dados» não cria o link nem envia SMS.</p>}
-        {d && <>
-          <div className={s.summary}>
-            <strong>{d.amount.replace(".",",")} €</strong>
-            <div>{d.name} · Sócio {d.member}</div><b>{d.phone}</b>
-            <div>{d.description}</div>
-            <div>Até {d.expires.split("-").reverse().join("/")} às 23:59</div>
-            <div>{d.methods.map(m=>m==="MB"?"Multibanco":"MB WAY").join(" · ")}</div>
-          </div>
-          {live ? <form onSubmit={confirmSms}>
-            <p><b>Produção.</b> A confirmação cria um link real e solicita um SMS para este número.</p>
-            <label>Código do terminal local (3 min)<input className={s.pin} name="code" autoComplete="off" inputMode="numeric" pattern="[0-9]{6}" required maxLength={6}/></label>
-            <div className={s.actions}>
-              <button type="submit" disabled={busy}><Send size={16}/>{busy?"A aguardar…":"Criar link e pedir SMS"}</button>
-              <button type="button" disabled={busy} onClick={()=>setReview(undefined)}>Voltar</button>
-            </div>
-          </form> : <div role="status"><p>Simulação validada. Nenhum link criado ou SMS enviado.</p>
-            <div className={s.actions}><button onClick={()=>setReview(undefined)}>Editar dados</button></div></div>}
-        </>}
+        <div className={s.phone}>
+          <div className={s.bar}>09:41<i/><Wifi size={13}/><BatteryFull size={16}/></div>
+          <div className={s.sender}><ChevronLeft size={18}/><b>E</b>EASYPAY<Video size={16}/></div>
+          <div className={s.today}>Mensagem de texto · SMS</div>
+          <div className={s.bubble}>Olá{first?" "+first:""},<br/>Tem um pedido de pagamento no valor de {price} € referente a {draft.description || "—"} com data limite de pagamento {expires} 23:59:59<br/>Link de Pagamento<br/><u>https://easypay.pt/s/…</u></div>
+          <div className={s.home}/>
+        </div>
+        <p>Exemplo ilustrativo · Texto definido pela EasyPay</p>
       </aside>
     </div>
+    {d && <dialog ref={modal} className={s.confirm} aria-label="Confirmar pagamento" onCancel={e=>{e.preventDefault();if(!busy)setReview(undefined);}}>
+      <small>{live?"Produção · SMS real":"Teste · Sem envio"}</small>
+      <h2>{live?"Confirmar envio por SMS":"Rever dados"}</h2>
+      <dl>
+        {[["Sócio",d.member+" · "+d.name],["Telemóvel",d.phone],["Valor",d.amount.replace(".",",")+" €"],
+          ["Validade",pt(d.expires)+" · 23:59"],["Descrição",d.description],["Métodos",d.methods.map(m=>m==="MB"?"Multibanco":"MB WAY").join(" · ")]].map(([label,v])=>
+          <div key={label}><dt>{label}</dt><dd>{v}</dd></div>)}
+      </dl>
+      <p>{live?"Ao confirmar, a EasyPay cria um link real e solicita um SMS para este número.":"Dados validados. Nenhum link criado ou SMS enviado."}</p>
+      <div className={s.actions}>
+        <button type="button" disabled={busy} onClick={()=>setReview(undefined)}><X size={14}/>{live?"Cancelar":"Editar dados"}</button>
+        {live && <button className={s.primary} type="button" disabled={busy}
+          onClick={()=>void request({token:review.token,confirm:true,review:d},true)}><Send size={15}/>{busy?"A enviar…":"Confirmar e enviar SMS"}</button>}
+      </div>
+    </dialog>}
     <section className={s.history} aria-label="Histórico de links">
       <div className={s.lookup}>
-        <div><small>Histórico local · EasyPay</small><h2>Últimos 10 links criados</h2></div>
-        <button type="button" disabled={busy} onClick={() => setReload(n => n + 1)}>Atualizar histórico</button>
+        <div><small>{index.shared?"Histórico partilhado":"Histórico local"}</small><h2><History size={17}/>Últimos 10 links criados</h2></div>
+        <button type="button" disabled={busy} onClick={()=>setReload(n=>n+1)}><RefreshCw size={14}/> Atualizar</button>
       </div>
-      <p>Pedidos reais deste computador, por ordem de criação. A indicação de SMS não confirma a entrega nem o pagamento.</p>
-      {unavailable || index?.items === null ? <p className={s.error}>Histórico indisponível. Confirme se iniciou o painel atualizado.</p>
-        : !index ? <p>A carregar…</p> : !index.items.length ? <p>Ainda não há links registados nesta versão. As simulações não são guardadas.</p> :
-        <ol>{index.items.map((row,i) => <li key={row.at + i}>
-          <div><b>Sócio {row.member}</b><strong>{row.amount.replace(".",",")} €</strong></div>
+      {unavailable || !index.items ? <p className={s.error}>Histórico indisponível.</p>
+        : !index.items.length ? <p>Ainda não há links registados. Os testes sem envio ficam fora do histórico.</p> :
+        <ol>{index.items.map((row,i)=><li key={row.at+i}>
+          <div><b>{row.name || "Sócio "+row.member}</b><strong>{row.amount.replace(".",",")} €</strong></div>
+          {row.name && <span>Sócio {row.member}</span>}
           <span>{row.phone}</span>
           <span>{row.methods.map(m=>m==="MB"?"Multibanco":"MB WAY").join(" · ")}</span>
-          <span>Validade {row.expires.split("-").reverse().join("/")}</span>
-          <span>{row.sms ? "SMS solicitado" : "Canal por confirmar"}</span>
+          <span>Validade {pt(row.expires)}</span>
+          <span>{row.sms?"SMS solicitado":"Canal por confirmar"}</span>
+          {row.operator && <span>Por {row.operator}</span>}
           <time dateTime={row.at}>{dateFormat.format(new Date(row.at))}</time>
         </li>)}</ol>}
+      <p>O pedido de SMS não confirma a entrega nem o pagamento.</p>
     </section>
   </>;
 }

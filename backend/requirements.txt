@@ -1,6 +1,7 @@
 fastapi
 uvicorn[standard]
 sqlalchemy
+phonenumbers==9.0.46
 psycopg[binary]
 alembic
 pydantic

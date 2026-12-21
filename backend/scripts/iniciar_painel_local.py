@@ -1,4 +1,4 @@
-"""Local admin preview with explicit read-only production lookup. Run from repository root."""
+"""Local admin preview with optional real SMS. Run from repository root."""
 import sys
 import base64, hashlib, http.client, json, os, runpy, shutil, socket, subprocess, threading, time
 from contextlib import ExitStack
@@ -94,7 +94,7 @@ def lookup(auth):
         lock.release()
 
 
-SMS = "/sandbox/pay-by-link/sms"
+SMS = "/pay-by-link/sms"
 
 
 def sms_request(auth, body):
@@ -198,7 +198,7 @@ def main():
     parser.add_argument("--sms-real", action="store_true", help="Ativa confirmacao individual em producao")
     args = parser.parse_args()
     sms = Sms(Path.home() / ".epic-payments" / "sms-links", args.sms_real)
-    print("SMS EasyPay: " + ("PRODUCAO com codigo local" if args.sms_real else "SIMULACAO"))
+    print("SMS EasyPay: " + ("PRODUCAO com confirmacao visual" if args.sms_real else "SIMULACAO"))
     simulate=verify()
     with ExitStack() as stack:
         for port in (8001,8003):
