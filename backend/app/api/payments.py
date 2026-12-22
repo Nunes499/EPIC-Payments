@@ -35,6 +35,8 @@ from app.services.easypay_service import (
     get_single_payment,
 )
 
+from app.services.link_payments import LINKS, find_by_notification, refresh_link, sync_links
+
 router = APIRouter(
     prefix="/payments",
     tags=["Payments"],
@@ -407,7 +409,7 @@ def _serialize(
         ),
 
         creation_status=(
-            item.creation_status
+            "created" if item.creation_status in LINKS else item.creation_status
         ),
 
         creation_error=(
@@ -670,6 +672,8 @@ def _can_refresh_payment(
     e possuímos um easypay_id.
     """
 
+    if item.creation_status in LINKS:
+        return True
     return (
         (
             item.creation_status
@@ -688,7 +692,10 @@ def _can_refresh_payment(
 def _refresh_item(
     db: Session,
     item: PaymentReference,
+    notification_id: str | None = None,
 ) -> bool:
+    if item.creation_status in LINKS:
+        return refresh_link(db, item, _parse_datetime, notification_id)
     if not _can_refresh_payment(
         item
     ):
@@ -802,11 +809,17 @@ def easypay_transaction_webhook(
         credentials
     )
 
+    sync_links(db)
     item = _find_webhook_payment(
         db,
         payload,
     )
 
+    if item is None:
+        try:
+            item = find_by_notification(db, payload)
+        except EasypayError as exc:
+            raise HTTPException(status_code=502, detail="Consulta EasyPay indisponível.") from exc
     if item is None:
         # A notificação é válida, mas não pertence
         # a uma referência conhecida pelo EPIC.
@@ -872,6 +885,7 @@ def easypay_transaction_webhook(
         _refresh_item(
             db,
             item,
+            notification_id=payload.id,
         )
 
         db.commit()
@@ -943,6 +957,7 @@ def list_payments(
 ):
     del current_user
 
+    sync_links(db)
     safe_limit = max(
         1,
         min(
@@ -1119,8 +1134,8 @@ def refresh_pending(
 ):
     del current_user
 
-    # Só consultamos referências cuja criação
-    # terminou com sucesso e que possuem ID Easypay.
+    sync_links(db)
+    # Links can be checked before the customer chooses a payment method.
     #
     # Operações creation_unknown serão tratadas
     # por um mecanismo próprio de reconciliação.
@@ -1129,28 +1144,14 @@ def refresh_pending(
             select(
                 PaymentReference
             )
-            .where(
-                PaymentReference
-                .creation_status
-                == "created"
-            )
-            .where(
-                PaymentReference
-                .easypay_id
-                .is_not(
-                    None
-                )
-            )
-            .where(
-                PaymentReference
-                .payment_status
-                .in_(
-                    [
-                        "pending",
-                        "active",
-                    ]
-                )
-            )
+            .where(or_(
+                (PaymentReference.creation_status == "created")
+                & PaymentReference.easypay_id.is_not(None)
+                & PaymentReference.payment_status.in_(["pending", "active"]),
+                PaymentReference.creation_status.in_(LINKS)
+                & PaymentReference.payment_status.in_(["pending", "active", "authorised"])
+                & (PaymentReference.expires_at >= datetime.now(timezone.utc)),
+            ))
             .order_by(
                 PaymentReference
                 .created_at

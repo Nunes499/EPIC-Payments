@@ -5,6 +5,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.dependencies import get_current_user, oauth2_scheme
 from app.core.config import settings
 from app.database.session import get_db
+from app.services.link_payments import sync_links
 from app.services.pay_by_link_shared import allowed, execute
 
 router = APIRouter()
@@ -24,6 +25,12 @@ def sms(data: dict, user=Depends(get_current_user), session=Depends(oauth2_schem
                "EASYPAY_API_URL":settings.easypay_api_url}
         try:
             code, result = execute(db, user, session, data, cfg, mode=="live")
+            if result.get("created") and not result.get("historyFailed"):
+                try:
+                    sync_links(db)
+                except SQLAlchemyError:
+                    db.rollback()
+                    # The SMS request succeeded. The next sync retries only the local projection.
         except SQLAlchemyError:
             db.rollback()
             code, result = 503, {"error":"database"}
