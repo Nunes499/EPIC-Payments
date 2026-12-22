@@ -34,7 +34,7 @@ def digest(value):
 def allowed(user, mode, ids):
     return (mode in ("preview", "live") and user.is_active and
             (user.role == "admin" or (user.role == "collaborator" and
-             str(user.id) in {x.strip() for x in ids.split(",")})))
+             (ids.strip() == "all" or str(user.id) in {x.strip() for x in ids.split(",")}))))
 
 
 def execute(db, user, session, data, cfg, live):

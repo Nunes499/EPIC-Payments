@@ -50,6 +50,23 @@ class Shared(unittest.TestCase):
         u.is_active = False
         self.assertFalse(service.allowed(u,"live","1"))
 
+    def test_all_active_staff(self):
+        u = self.user
+        for role in ("admin", "collaborator"):
+            u.role = role
+            u.is_active = True
+            for mode in ("preview", "live"):
+                self.assertTrue(service.allowed(u, mode, "all"))
+            self.assertFalse(service.allowed(u, "off", "all"))
+            u.is_active = False
+            self.assertFalse(service.allowed(u, "live", "all"))
+        u.is_active = True
+        u.role = "guest"
+        self.assertFalse(service.allowed(u, "live", "all"))
+        u.role = "collaborator"
+        for ids in ("", "all,2", "2"):
+            self.assertFalse(service.allowed(u, "live", ids))
+
     def test_identity(self):
         request = self.prepare()
         self.assertEqual(self.call(request,"other")[0],403)

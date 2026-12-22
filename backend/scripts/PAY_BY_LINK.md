@@ -15,8 +15,10 @@ após confirmação visual por um administrador local. Não a usar nos testes de
    primeiro em testes. Cria apenas a tabela epic_sms_links e o índice dos pedidos recentes.
    Não importa dados dos computadores e não altera as referências Multibanco existentes.
 3. No Worker do backend configurar EPIC_LINK_MODE com preview para validação sem envio.
-   Sem a variável, a funcionalidade fica desativada. EPIC_LINK_USERS é uma lista de IDs
-   numéricos de colaboradores separados por vírgulas. Vazia, permite apenas administradores.
+   Sem a variável, a funcionalidade fica desativada. EPIC_LINK_USERS=all inclui todos os
+   administradores e colaboradores ativos, atuais e futuros. Para restringir o acesso,
+   usar uma lista de IDs de colaboradores separados por vírgulas ou deixar a variável
+   vazia para permitir apenas administradores.
    O backend revalida sessão, conta ativa e permissão em cada pedido.
 4. Publicar o backend de teste e o frontend de teste. Confirmar o calendário, a revisão,
    o cancelamento e as permissões. Para um ensaio com duas sessões e histórico comum,
